@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
+use App\Models\Role;
 use App\Models\User;
+use App\Support\RoleCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -24,7 +26,9 @@ class UserController extends Controller
 
             'role' => [
                 'required',
-                Rule::in(array_keys(config('cms.roles'))),
+                Rule::in(
+                    array_keys(app(RoleCatalog::class)->options())
+                ),
             ],
 
             'angkatan' => 'nullable|integer|between:1901,'.date('Y'),
@@ -46,12 +50,12 @@ class UserController extends Controller
         if (is_numeric($text)) {
             $number = (float) $text;
 
-            $isWholeYear = is_finite($number)
+            if (
+                is_finite($number)
                 && floor($number) === $number
                 && $number >= 1901
-                && $number <= (int) date('Y');
-
-            if ($isWholeYear) {
+                && $number <= (int) date('Y')
+            ) {
                 return (int) $number;
             }
         }
@@ -67,16 +71,18 @@ class UserController extends Controller
 
             'email.required' => 'Email Google wajib diisi.',
             'email.email' => 'Format Email Google tidak valid.',
-            'email.unique' => 'Email Google sudah terdaftar.',
+            'email.unique' =>
+                'Email sudah terdaftar, termasuk pada akun yang diarsipkan. '
+                .'Pulihkan akun tersebut jika ingin digunakan kembali.',
 
             'role.required' => 'Role wajib dipilih.',
-            'role.in' => 'Role harus admin, dosen, asdos, atau mahasiswa.',
+            'role.in' => 'Role tidak tersedia.',
 
-            'angkatan.integer' => 'Angkatan harus berupa tahun bulat, '
-                .'misalnya 2023, atau dikosongkan.',
+            'angkatan.integer' =>
+                'Angkatan harus berupa tahun bulat atau dikosongkan.',
 
-            'angkatan.between' => 'Angkatan harus antara 1901 dan '
-                .date('Y').'.',
+            'angkatan.between' =>
+                'Angkatan harus antara 1901 dan '.date('Y').'.',
         ];
     }
 
@@ -86,114 +92,77 @@ class UserController extends Controller
             'search' => 'nullable|string|max:255',
         ]);
 
-        $query = User::query();
+        $search = trim((string) $request->input('search', ''));
 
-        $search = trim(
-            (string) $request->input('search', '')
-        );
-
-        if ($search !== '') {
-            $query->where(function ($searchQuery) use ($search) {
-                $searchQuery
-                    ->where('name', 'like', '%'.$search.'%')
-                    ->orWhere('email', 'like', '%'.$search.'%')
-                    ->orWhere('role', 'like', '%'.$search.'%');
-            });
-        }
-
-        $users = $query
+        $users = User::query()
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('name', 'like', '%'.$search.'%')
+                        ->orWhere('email', 'like', '%'.$search.'%')
+                        ->orWhere('role', 'like', '%'.$search.'%');
+                });
+            })
             ->latest()
             ->paginate(20)
             ->withQueryString();
 
-        return view(
-            'admin-users',
-            compact('users')
-        );
+        return view('admin-users', compact('users'));
     }
 
     public function store(Request $request)
     {
-        $request->merge([
-            'email' => strtolower(
-                trim((string) $request->email)
-            ),
-
-            'angkatan' => self::normalizeAngkatan(
-                $request->input('angkatan')
-            ),
-        ]);
-
-        $data = $request->validate(
-            self::rules(),
-            self::messages()
-        );
-
-        $canManagePermissions = $request
-            ->user()
-            ->permits('manage_permissions');
-
-        $isBasicRole = in_array(
-            $data['role'],
-            ['mahasiswa', 'asdos'],
-            true
-        );
+        $data = $this->validated($request);
 
         abort_unless(
-            $canManagePermissions || $isBasicRole,
+            $request->user()->permits('manage_permissions')
+                || in_array(
+                    $data['role'],
+                    ['mahasiswa', 'asdos'],
+                    true
+                ),
             403
         );
 
-        User::create(
-            $data + [
+        DB::transaction(function () use ($data) {
+            Role::where('slug', $data['role'])
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            User::create($data + [
                 'is_registered_by_admin' => true,
-            ]
-        );
+            ]);
+        });
 
         ActivityLog::record(
             'CREATE_USER',
             'Anggota ditambahkan'
         );
 
-        return back()->with(
-            'success',
-            'Anggota ditambahkan.'
-        );
+        return back()->with('success', 'Anggota ditambahkan.');
     }
 
     public function update(Request $request, $id)
     {
-        $request->merge([
-            'email' => strtolower(
-                trim((string) $request->email)
-            ),
+        $data = $this->validated($request, (int) $id);
 
-            'angkatan' => self::normalizeAngkatan(
-                $request->input('angkatan')
-            ),
-        ]);
-
-        $data = $request->validate(
-            self::rules((int) $id),
-            self::messages()
-        );
-
-        DB::transaction(function () use (
-            $request,
-            $id,
-            $data
-        ) {
+        DB::transaction(function () use ($request, $id, $data) {
             User::where('role', 'admin')
                 ->lockForUpdate()
                 ->get();
 
-            $user = User::findOrFail($id);
+            $user = User::lockForUpdate()->findOrFail($id);
 
-            $canManagePermissions = $request
-                ->user()
-                ->permits('manage_permissions');
+            abort_if(
+                in_array(
+                    $user->role,
+                    ['setup_admin', 'setup_disabled'],
+                    true
+                ),
+                422,
+                'Kelola akun testing melalui perintah cms:setup-admin.'
+            );
 
-            $canManageBasicRole = in_array(
+            $basic = in_array(
                 $user->role,
                 ['mahasiswa', 'asdos'],
                 true
@@ -204,28 +173,18 @@ class UserController extends Controller
             );
 
             abort_unless(
-                $canManagePermissions || $canManageBasicRole,
+                $request->user()->permits('manage_permissions')
+                    || $basic,
                 403
             );
 
+            Role::where('slug', $data['role'])
+                ->lockForUpdate()
+                ->firstOrFail();
+
             $user->update($data);
 
-            $hasPermissionAdministrator = User::where(
-                'role',
-                'admin'
-            )
-                ->get()
-                ->contains(function ($admin) {
-                    return $admin->permits(
-                        'manage_permissions'
-                    );
-                });
-
-            abort_unless(
-                $hasPermissionAdministrator,
-                422,
-                'Minimal satu admin pengelola hak akses harus tersisa.'
-            );
+            $this->requireAdministrator();
 
             ActivityLog::record(
                 'UPDATE_USER',
@@ -233,10 +192,7 @@ class UserController extends Controller
             );
         });
 
-        return back()->with(
-            'success',
-            'Anggota diperbarui.'
-        );
+        return back()->with('success', 'Anggota diperbarui.');
     }
 
     public function destroy(Request $request, $id)
@@ -244,69 +200,82 @@ class UserController extends Controller
         abort_if(
             (int) $id === $request->user()->id,
             422,
-            'Tidak dapat menghapus akun sendiri.'
+            'Tidak dapat mengarsipkan akun sendiri.'
         );
 
-        DB::transaction(function () use (
-            $request,
-            $id
-        ) {
+        DB::transaction(function () use ($request, $id) {
             User::where('role', 'admin')
                 ->lockForUpdate()
                 ->get();
 
-            $user = User::findOrFail($id);
+            $user = User::lockForUpdate()->findOrFail($id);
 
-            $canManagePermissions = $request
-                ->user()
-                ->permits('manage_permissions');
-
-            $isBasicRole = in_array(
-                $user->role,
-                ['mahasiswa', 'asdos'],
-                true
+            abort_if(
+                in_array(
+                    $user->role,
+                    ['setup_admin', 'setup_disabled'],
+                    true
+                ),
+                422,
+                'Kelola akun testing melalui perintah cms:setup-admin.'
             );
 
             abort_unless(
-                $canManagePermissions || $isBasicRole,
+                $request->user()->permits('manage_permissions')
+                    || in_array(
+                        $user->role,
+                        ['mahasiswa', 'asdos'],
+                        true
+                    ),
                 403
-            );
-
-            abort_if(
-                $user->documents()->exists(),
-                422,
-                'Akun memiliki laporan. '
-                    .'Batasi hak aksesnya tanpa menghapus akun.'
             );
 
             $user->delete();
 
-            $hasPermissionAdministrator = User::where(
-                'role',
-                'admin'
-            )
-                ->get()
-                ->contains(function ($admin) {
-                    return $admin->permits(
-                        'manage_permissions'
-                    );
-                });
-
-            abort_unless(
-                $hasPermissionAdministrator,
-                422,
-                'Admin terakhir tidak boleh dihapus.'
-            );
+            $this->requireAdministrator();
 
             ActivityLog::record(
                 'DELETE_USER',
-                'Anggota dihapus'
+                'Anggota diarsipkan; laporan dan jejak audit tetap disimpan'
             );
         });
 
         return back()->with(
             'success',
-            'Anggota dihapus.'
+            'Anggota diarsipkan dan tidak dapat login.'
+        );
+    }
+
+    private function validated(
+        Request $request,
+        ?int $id = null
+    ): array {
+        $request->merge([
+            'email' => strtolower(trim((string) $request->email)),
+
+            'angkatan' => self::normalizeAngkatan(
+                $request->input('angkatan')
+            ),
+        ]);
+
+        return $request->validate(
+            self::rules($id),
+            self::messages()
+        );
+    }
+
+    private function requireAdministrator(): void
+    {
+        $hasAdministrator = User::where('role', 'admin')
+            ->get()
+            ->contains(
+                fn ($admin) => $admin->permits('manage_permissions')
+            );
+
+        abort_unless(
+            $hasAdministrator,
+            422,
+            'Minimal satu admin pengelola hak akses harus tersisa.'
         );
     }
 }

@@ -12,6 +12,16 @@ class RequirePermission
         Closure $next,
         string $permission
     ) {
+        if (
+            $permission === 'upload'
+            && ! $request->user()?->permits('upload')
+        ) {
+            return redirect()->route('home')->with(
+                'error',
+                'Fitur upload belum diizinkan untuk akun Anda.'
+            );
+        }
+
         abort_unless(
             $request->user()?->permits($permission),
             403,

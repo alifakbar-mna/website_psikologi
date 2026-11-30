@@ -2,31 +2,42 @@
 
 @section('content')
 @php
-    $types = [
+    $requestOptions = [
+        'baca_sistem' => 'Baca seluruh dokumen',
+        'upload' => 'Izin upload laporan',
+    ];
+
+    // Label ini tetap digunakan untuk riwayat permohonan
+    // yang diajukan melalui katalog.
+    $requestLabels = [
         'baca_sistem' => 'Baca seluruh dokumen',
         'baca_dokumen' => 'Baca dokumen tertentu',
         'upload' => 'Izin upload laporan',
     ];
 
-    $specificDocument =
-        old('request_type', 'baca_sistem') === 'baca_dokumen';
+    $statusLabels = [
+        'pending' => 'Menunggu',
+        'approved' => 'Disetujui',
+        'rejected' => 'Ditolak',
+    ];
+
+    $selectedType = array_key_exists(
+        old('request_type', 'baca_sistem'),
+        $requestOptions
+    )
+        ? old('request_type', 'baca_sistem')
+        : 'baca_sistem';
 @endphp
 
 <div class="max-w-5xl mx-auto space-y-6">
-    <div class="flex items-center gap-3">
-        <div class="p-3 bg-sage-100 text-sage-700 rounded-2xl">
-            <i data-lucide="key-round" class="w-6 h-6"></i>
-        </div>
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800">
+            Permohonan Akses
+        </h1>
 
-        <div>
-            <h1 class="text-2xl font-bold text-slate-800">
-                Permohonan Akses
-            </h1>
-
-            <p class="text-xs text-slate-500 mt-1">
-                Ajukan izin baca atau upload dan pantau status permohonanmu.
-            </p>
-        </div>
+        <p class="text-xs text-slate-500 mt-2">
+            Ajukan izin baca atau upload dan pantau status permohonanmu.
+        </p>
     </div>
 
     <form
@@ -40,77 +51,34 @@
             Ajukan permohonan baru
         </h2>
 
-        <div>
-            <label
-                for="request-type"
-                class="text-xs font-bold text-slate-600"
-            >
-                Jenis permohonan
-            </label>
+        <label class="block text-xs font-bold text-slate-600">
+            Jenis permohonan
 
             <select
                 name="request_type"
-                id="request-type"
+                required
                 class="block mt-2 w-full border border-slate-200 rounded-xl p-3 text-sm"
             >
-                @foreach($types as $value => $label)
+                @foreach($requestOptions as $value => $label)
                     <option
                         value="{{ $value }}"
-                        @selected(old('request_type', 'baca_sistem') === $value)
+                        @selected($selectedType === $value)
                     >
                         {{ $label }}
                     </option>
                 @endforeach
             </select>
-        </div>
+        </label>
 
-        <div
-            id="document-target"
-            @class(['hidden' => !$specificDocument])
-        >
-            <label
-                for="request-document"
-                class="block text-xs font-bold text-slate-600"
-            >
-                Dokumen yang ingin dibaca
-            </label>
+        <p class="text-xs text-slate-400 leading-5">
+            Untuk meminta akses satu dokumen, buka katalog lalu
+            pilih Ajukan Izin Baca pada dokumen tersebut.
+        </p>
 
-            <select
-                name="document_id"
-                id="request-document"
-                @required($specificDocument)
-                @disabled(!$specificDocument)
-                class="block mt-2 w-full border border-slate-200 rounded-xl p-3 text-sm"
-            >
-                <option value="">Pilih dokumen</option>
-
-                @foreach($documents as $doc)
-                    <option
-                        value="{{ $doc->id }}"
-                        @selected(old('document_id') == $doc->id)
-                    >
-                        {{ $doc->title }}
-                    </option>
-                @endforeach
-            </select>
-
-            @if($documents->isEmpty())
-                <p class="text-xs text-amber-700 mt-2">
-                    Belum ada dokumen yang tersedia.
-                </p>
-            @endif
-        </div>
-
-        <div>
-            <label
-                for="request-reason"
-                class="text-xs font-bold text-slate-600"
-            >
-                Alasan permohonan
-            </label>
+        <label class="block text-xs font-bold text-slate-600">
+            Alasan permohonan
 
             <textarea
-                id="request-reason"
                 name="reason"
                 required
                 maxlength="500"
@@ -118,73 +86,71 @@
                 placeholder="Jelaskan keperluan aksesmu."
                 class="block mt-2 w-full border border-slate-200 rounded-xl p-3 text-sm"
             >{{ old('reason') }}</textarea>
+        </label>
 
-            <p class="text-xs text-slate-400 mt-2">
-                Maksimal 500 karakter.
-            </p>
-        </div>
+        <p class="text-xs text-slate-400">
+            Maksimal 500 karakter.
+        </p>
 
         <button
+            type="submit"
             class="bg-sage-600 hover:bg-sage-700 text-white rounded-xl px-5 py-3 text-xs font-bold"
         >
-            Kirim permohonan
+            Kirim Permohonan
         </button>
     </form>
 
-    <div class="space-y-3">
+    <section class="space-y-3">
         <h2 class="text-sm font-bold text-slate-700">
             Status permohonan saya
         </h2>
 
         @forelse($requests as $req)
-            <article
-                class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm"
-            >
+            @php
+                $requestTitle = $requestLabels[$req->request_type]
+                    ?? $req->request_type;
+
+                $statusLabel = $statusLabels[$req->status]
+                    ?? $req->status;
+
+                $statusStyle = match ($req->status) {
+                    'approved' => 'bg-emerald-50 text-emerald-700',
+                    'rejected' => 'bg-rose-50 text-rose-700',
+                    default => 'bg-amber-50 text-amber-700',
+                };
+            @endphp
+
+            <article class="relative bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm hover:border-sage-400 transition">
+                <button
+                    type="button"
+                    data-open-dialog="request-detail-{{ $req->id }}"
+                    aria-label="Lihat detail permohonan {{ $requestTitle }}"
+                    class="absolute inset-0 rounded-2xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage-500"
+                ></button>
+
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h3 class="text-sm font-bold text-slate-700">
-                        {{ $types[$req->request_type] ?? $req->request_type }}
+                        {{ $requestTitle }}
                     </h3>
 
-                    <span
-                        @class([
-                            'text-xs font-bold px-3 py-1 rounded-lg',
-                            'bg-amber-50 text-amber-700' =>
-                                $req->status === 'pending',
-                            'bg-emerald-50 text-emerald-700' =>
-                                $req->status === 'approved',
-                            'bg-rose-50 text-rose-700' =>
-                                $req->status === 'rejected',
-                        ])
-                    >
-                        {{ [
-                            'pending' => 'Menunggu',
-                            'approved' => 'Disetujui',
-                            'rejected' => 'Ditolak',
-                        ][$req->status] ?? $req->status }}
+                    <span class="text-xs font-bold px-3 py-1 rounded-lg {{ $statusStyle }}">
+                        {{ $statusLabel }}
                     </span>
                 </div>
 
                 @if($req->document)
-                    <p class="text-xs font-semibold text-slate-600">
+                    <p class="text-xs font-semibold text-slate-600 break-words">
                         {{ $req->document->title }}
                     </p>
                 @endif
 
-                <p class="text-xs text-slate-500 whitespace-pre-wrap break-words">{{ $req->reason }}</p>
+                <p class="text-xs text-slate-500 line-clamp-2 break-words">
+                    {{ $req->reason }}
+                </p>
 
                 @if($req->reject_reason)
-                    <p class="text-xs text-rose-700 whitespace-pre-wrap break-words"><strong>Alasan penolakan:</strong> {{ $req->reject_reason }}</p>
-                @endif
-
-                @if($req->expired_at)
-                    <p class="text-xs text-slate-500">
-                        Berlaku sampai
-                        {{ $req->expired_at->format('d M Y H:i') }}
-                        ({{ config('app.timezone') }})
-
-                        {{ $req->expired_at->isPast()
-                            ? '· Kedaluwarsa'
-                            : '' }}
+                    <p class="text-xs text-rose-700 line-clamp-2 break-words">
+                        Alasan penolakan: {{ $req->reject_reason }}
                     </p>
                 @endif
 
@@ -193,32 +159,107 @@
                 </p>
             </article>
         @empty
-            <div
-                class="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-400"
-            >
+            <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-400">
                 Belum ada permohonan.
             </div>
         @endforelse
-    </div>
+    </section>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', () => {
-    const type = document.getElementById('request-type');
-    const target = document.getElementById('document-target');
-    const documentSelect = document.getElementById('request-document');
+@foreach($requests as $req)
+    @php
+        $requestTitle = $requestLabels[$req->request_type]
+            ?? $req->request_type;
 
-    function syncDocumentTarget() {
-        const specific = type.value === 'baca_dokumen';
+        $statusLabel = $statusLabels[$req->status]
+            ?? $req->status;
+    @endphp
 
-        target.classList.toggle('hidden', !specific);
+    <dialog
+        id="request-detail-{{ $req->id }}"
+        aria-labelledby="request-title-{{ $req->id }}"
+        class="rounded-2xl border-0 p-0"
+        style="width:min(34rem,calc(100vw - 2rem))"
+    >
+        <div class="flex flex-col" style="max-height:85vh">
+            <header class="flex justify-between items-start gap-3 p-5 border-b">
+                <div>
+                    <h2
+                        id="request-title-{{ $req->id }}"
+                        class="text-base font-bold text-slate-800"
+                    >
+                        {{ $requestTitle }}
+                    </h2>
 
-        documentSelect.disabled = !specific;
-        documentSelect.required = specific;
-    }
+                    <p class="text-xs text-slate-500 mt-2">
+                        {{ $statusLabel }}
+                    </p>
+                </div>
 
-    type.addEventListener('change', syncDocumentTarget);
-    syncDocumentTarget();
-});
-</script>
+                <button
+                    type="button"
+                    data-dialog-close
+                    aria-label="Tutup detail permohonan"
+                    class="shrink-0 p-2 rounded-lg hover:bg-slate-100"
+                >
+                    ✕
+                </button>
+            </header>
+
+            <div class="p-5 overflow-y-auto space-y-5">
+                @if($req->document)
+                    <div>
+                        <h3 class="text-xs font-bold text-slate-500">
+                            Dokumen
+                        </h3>
+
+                        <p class="text-sm text-slate-700 mt-2 break-words">
+                            {{ $req->document->title }}
+                        </p>
+                    </div>
+                @endif
+
+                <div>
+                    <h3 class="text-xs font-bold text-slate-500">
+                        Alasan permohonan
+                    </h3>
+
+                    <p class="text-sm text-slate-600 mt-2 whitespace-pre-wrap break-words">{{ $req->reason }}</p>
+                </div>
+
+                @if($req->reject_reason)
+                    <div class="bg-rose-50 rounded-xl p-4">
+                        <h3 class="text-xs font-bold text-rose-700">
+                            Alasan penolakan
+                        </h3>
+
+                        <p class="text-sm text-rose-700 mt-2 whitespace-pre-wrap break-words">{{ $req->reject_reason }}</p>
+                    </div>
+                @endif
+
+                @if($req->expired_at)
+                    <div>
+                        <h3 class="text-xs font-bold text-slate-500">
+                            Batas waktu yang disetujui
+                        </h3>
+
+                        <p class="text-sm text-slate-600 mt-2">
+                            {{ $req->expired_at->format('d M Y H:i:s') }}
+                            ({{ config('app.timezone') }})
+                        </p>
+
+                        <p class="text-xs text-slate-400 mt-2 leading-5">
+                            Akses dapat berubah jika izin diperbarui
+                            atau dicabut oleh pengelola.
+                        </p>
+                    </div>
+                @endif
+
+                <p class="text-xs text-slate-400">
+                    Diajukan {{ $req->created_at->format('d M Y H:i') }}
+                </p>
+            </div>
+        </div>
+    </dialog>
+@endforeach
 @endsection

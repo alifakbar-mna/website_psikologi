@@ -2,14 +2,15 @@
 
 namespace App\Models;
 
+use App\Support\RoleCatalog;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Illuminate\Support\Facades\DB;
 
 class User extends Authenticatable
 {
-    use HasFactory, Notifiable;
+    use HasFactory, Notifiable, SoftDeletes;
 
     protected $fillable = [
         'name',
@@ -33,7 +34,15 @@ class User extends Authenticatable
 
     public function isAdmin(): bool
     {
-        return $this->role === 'admin';
+        return $this->role === 'admin' || $this->isSetupAdmin();
+    }
+
+    public function isSetupAdmin(): bool
+    {
+        return ! $this->trashed()
+            && $this->role === 'setup_admin'
+            && config('setup.enabled', false)
+            && app()->environment(['local', 'testing']);
     }
 
     public function isDosen(): bool
@@ -53,38 +62,49 @@ class User extends Authenticatable
 
     public function permits(string $permission): bool
     {
-        if (! array_key_exists($permission, config('cms.permissions'))) {
+        $knownPermissions = config('cms.permissions');
+
+        if (
+            $this->trashed()
+            || ! array_key_exists($permission, $knownPermissions)
+        ) {
             return false;
         }
 
+        if (
+            in_array(
+                $this->role,
+                ['setup_admin', 'setup_disabled'],
+                true
+            )
+        ) {
+            return $this->isSetupAdmin();
+        }
+
         if ($this->effectivePermissions === null) {
+            $catalog = app(RoleCatalog::class);
+
+            if (! array_key_exists($this->role, $catalog->options())) {
+                return false;
+            }
+
             $defaults = config('cms.defaults.'.$this->role, []);
 
             $map = array_fill_keys(
-                array_keys(config('cms.permissions')),
+                array_keys($knownPermissions),
                 in_array('*', $defaults, true)
             );
 
-            foreach ($defaults as $permissionName) {
-                if ($permissionName !== '*') {
-                    $map[$permissionName] = true;
+            foreach ($defaults as $name) {
+                if ($name !== '*') {
+                    $map[$name] = true;
                 }
             }
 
-            $rolePermissions = DB::table('role_permissions')
-                ->where('role', $this->role)
-                ->get();
-
-            foreach ($rolePermissions as $rolePermission) {
-                $map[$rolePermission->permission] = (bool) $rolePermission->allowed;
-            }
-
-            $userPermissions = DB::table('user_permissions')
-                ->where('user_id', $this->id)
-                ->get();
-
-            foreach ($userPermissions as $userPermission) {
-                $map[$userPermission->permission] = (bool) $userPermission->allowed;
+            foreach (
+                $catalog->permissions($this->role) as $name => $allowed
+            ) {
+                $map[$name] = (bool) $allowed;
             }
 
             $this->effectivePermissions = $map;
@@ -103,7 +123,10 @@ class User extends Authenticatable
                     $query->orWhere('is_all_students', true);
 
                     if ($this->angkatan) {
-                        $query->orWhere('target_angkatan', $this->angkatan);
+                        $query->orWhere(
+                            'target_angkatan',
+                            $this->angkatan
+                        );
                     }
                 }
             });
@@ -167,7 +190,9 @@ class User extends Authenticatable
         return $this->belongsToMany(
             Document::class,
             'bookmarks'
-        )->withTimestamps();
+        )
+            ->wherePivotNull('deleted_at')
+            ->withTimestamps();
     }
 
     public function likedDocuments()
@@ -175,6 +200,8 @@ class User extends Authenticatable
         return $this->belongsToMany(
             Document::class,
             'likes'
-        )->withTimestamps();
+        )
+            ->wherePivotNull('deleted_at')
+            ->withTimestamps();
     }
 }

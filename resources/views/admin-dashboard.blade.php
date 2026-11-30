@@ -1,311 +1,549 @@
 @extends('layouts.app', ['title' => 'Dashboard'])
 
 @section('content')
-    @php
-        $statLabels = [
-            'visitor' => 'Visitor Unik',
-            'visits' => 'Kunjungan',
-            'reads' => 'Pembacaan Laporan',
-            'documents' => 'Laporan Terbit',
-            'pending' => 'Menunggu Review',
-        ];
+@php
+    $metrics = \App\Http\Controllers\AdminController::METRICS;
 
-        $trendMaximum = max(
-            1,
-            collect($trend)->max('total') ?? 0
-        );
+    $icons = [
+        'visitor' => 'users',
+        'visits' => 'footprints',
+        'reads' => 'book-open',
+        'documents' => 'files',
+        'pending' => 'clock',
+    ];
 
-        $topMaximum = max(
-            1,
-            $top->max('total') ?? 0
-        );
+    $maximum = max(1, collect($trend)->max('total'));
+@endphp
 
-        $caseTotal = $cases->sum('total');
+<div class="max-w-7xl mx-auto space-y-5">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800">
+            Dashboard
+        </h1>
 
-        $firstDate = $trend[0]['date'] ?? '-';
+        <p class="text-xs text-slate-400 mt-2">
+            Ringkasan sepanjang waktu
+        </p>
+    </div>
 
-        $lastDate = count($trend)
-            ? $trend[count($trend) - 1]['date']
-            : '-';
-    @endphp
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+        @foreach($metrics as $key => [$label, $description])
+            @if($key === 'pending')
+                @if(auth()->user()->permits('review_uploads'))
+                    <a
+                        href="{{ route('reports.reviews') }}"
+                        title="{{ $description }}"
+                        class="bg-white border rounded-2xl p-4 hover:border-sage-400 transition"
+                    >
+                @else
+                    <div
+                        title="Izin Review Upload diperlukan untuk membuka daftar."
+                        class="bg-white border rounded-2xl p-4"
+                    >
+                @endif
+            @else
+                <button
+                    type="button"
+                    data-dashboard-stat="{{ $key }}"
+                    data-label="{{ $label }}"
+                    data-url="{{ route('admin.dashboard.details', $key) }}"
+                    title="{{ $description }}"
+                    class="text-left bg-white border rounded-2xl p-4 hover:border-sage-400 hover:shadow-sm transition"
+                >
+            @endif
 
-    <div class="max-w-7xl mx-auto space-y-6">
-        <div class="flex flex-wrap items-end justify-between gap-4">
+                <div class="flex justify-between gap-2 items-start">
+                    <span class="text-xs text-slate-500">
+                        {{ $label }}
+                    </span>
+
+                    <i
+                        data-lucide="{{ $icons[$key] }}"
+                        class="w-4 h-4 text-sage-600 shrink-0"
+                    ></i>
+                </div>
+
+                <strong
+                    class="block text-2xl font-bold text-slate-800 mt-3"
+                    data-stat-value="{{ $key }}"
+                >
+                    {{ number_format($stats[$key]) }}
+                </strong>
+
+            @if($key === 'pending')
+                @if(auth()->user()->permits('review_uploads'))
+                    </a>
+                @else
+                    </div>
+                @endif
+            @else
+                </button>
+            @endif
+        @endforeach
+    </div>
+
+    <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 min-w-0">
+        <div class="flex flex-wrap justify-between items-start gap-4">
             <div>
-                <h1 class="text-2xl font-bold text-slate-800">
-                    Dashboard
-                </h1>
+                <h2 class="font-bold text-sm text-slate-700">
+                    Tren Kunjungan
+                </h2>
 
-                <p class="text-sm text-slate-500 mt-2">
-                    Aktivitas {{ $days }} hari terakhir · WIB
+                <p class="text-xs text-slate-400 mt-1">
+                    {{ $unitLabel }} ·
+                    {{ $from->format('d M Y') }}
+                    –
+                    {{ $to->format('d M Y') }}
                 </p>
             </div>
 
             <form
                 method="GET"
                 action="{{ route('admin.dashboard') }}"
-                class="flex flex-wrap items-end gap-3"
+                class="flex flex-wrap items-end gap-2"
             >
-                <label class="block text-xs font-semibold text-slate-600">
-                    Periode Aktivitas
+                <label class="text-[11px] text-slate-500">
+                    Dari
 
-                    <select
-                        name="days"
-                        class="block mt-2 border border-slate-200 bg-white rounded-xl p-3 text-sm"
+                    <input
+                        type="date"
+                        name="start"
+                        value="{{ $from->format('Y-m-d') }}"
+                        min="1901-01-01"
+                        max="{{ now()->format('Y-m-d') }}"
+                        required
+                        class="block border rounded-lg p-2 mt-1 text-xs"
                     >
-                        @foreach([7, 30, 90] as $period)
-                            <option
-                                value="{{ $period }}"
-                                @selected($days === $period)
-                            >
-                                {{ $period }} hari
-                            </option>
-                        @endforeach
-                    </select>
+                </label>
+
+                <label class="text-[11px] text-slate-500">
+                    Sampai
+
+                    <input
+                        type="date"
+                        name="end"
+                        value="{{ $to->format('Y-m-d') }}"
+                        min="{{ $from->format('Y-m-d') }}"
+                        max="{{ now()->format('Y-m-d') }}"
+                        required
+                        class="block border rounded-lg p-2 mt-1 text-xs"
+                    >
                 </label>
 
                 <button
                     type="submit"
-                    class="bg-sage-600 hover:bg-sage-700 text-white px-4 py-3 rounded-xl text-sm font-semibold transition"
+                    class="px-4 py-2.5 bg-sage-600 text-white rounded-lg text-xs font-bold"
                 >
-                    Tampilkan
+                    Terapkan
                 </button>
             </form>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-            @foreach($statLabels as $key => $label)
-                <article class="bg-white border border-slate-200 rounded-2xl p-5">
-                    <h2 class="text-xs text-slate-500">
-                        {{ $label }}
-                    </h2>
-
-                    <p class="font-bold text-3xl text-sage-700 mt-3">
-                        {{ number_format($stats[$key], 0, ',', '.') }}
-                    </p>
-
-                    <p class="text-[11px] text-slate-400 mt-2">
-                        @if(in_array($key, ['documents', 'pending'], true))
-                            Jumlah saat ini
-                        @else
-                            {{ $days }} hari terakhir
-                        @endif
-                    </p>
-                </article>
-            @endforeach
-        </div>
-
-        <div class="bg-sage-50 border border-sage-100 rounded-xl p-4 text-xs text-sage-800 leading-relaxed space-y-2">
-            <p>
-                <strong>Visitor unik:</strong>
-                jumlah akun berbeda yang tercatat mengunjungi
-                aplikasi pada periode terpilih.
-            </p>
-
-            <p>
-                <strong>Kunjungan:</strong>
-                kunjungan baru dicatat setelah 30 menit tanpa
-                aktivitas halaman pada session tersebut.
-            </p>
-
-            <p>
-                <strong>Pembacaan laporan:</strong>
-                dihitung ketika reader dibuka dari katalog.
-                Preview untuk pemeriksaan laporan tidak dihitung.
-            </p>
-        </div>
-
-        <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-            <div>
-                <h2 class="font-bold text-slate-800">
-                    Tren Kunjungan
-                </h2>
-
-                <p class="text-xs text-slate-500 mt-2">
-                    Jumlah kunjungan aplikasi per hari.
-                    Arahkan kursor ke batang untuk melihat nilainya.
-                </p>
-            </div>
-
-            @if(collect($trend)->sum('total') === 0)
-                <p class="text-sm text-slate-400">
-                    Belum ada kunjungan tercatat pada periode ini.
-                </p>
-            @endif
-
-            <div class="overflow-x-auto">
-                <div
-                    class="flex items-end gap-1 h-44 min-w-[600px] border-b border-slate-200"
-                    role="img"
-                    aria-label="Grafik kunjungan harian dari {{ $firstDate }} sampai {{ $lastDate }}. Data lengkap tersedia pada bagian Lihat Data Harian."
-                >
-                    @foreach($trend as $point)
-                        @php
-                            $height = (
-                                $point['total'] / $trendMaximum
-                            ) * 100;
-                        @endphp
-
-                        <div class="flex-1 h-full flex items-end">
+        <div
+            class="overflow-x-auto pt-5"
+            aria-label="Grafik jumlah kunjungan"
+        >
+            <div
+                class="grid gap-2"
+                style="grid-template-columns:repeat({{ count($trend) }},minmax(32px,1fr));min-width:{{ count($trend) * 40 }}px"
+            >
+                @foreach($trend as $bar)
+                    <div
+                        title="{{ $bar['range'] }}: {{ $bar['total'] }} kunjungan"
+                        class="text-center"
+                    >
+                        <div class="h-44 flex items-end justify-center border-b border-slate-100 pb-0">
                             <div
-                                class="w-full bg-sage-500 hover:bg-sage-700 rounded-t transition"
-                                style="height: {{ $height }}%; min-height: {{ $point['total'] ? 2 : 0 }}px;"
-                                title="{{ $point['date'] }}: {{ $point['total'] }} kunjungan"
-                            ></div>
-                        </div>
-                    @endforeach
-                </div>
-
-                <div class="flex justify-between gap-4 text-xs text-slate-400 mt-3 min-w-[600px]">
-                    <span>{{ $firstDate }}</span>
-                    <span>{{ $lastDate }}</span>
-                </div>
-            </div>
-
-            <details class="text-sm">
-                <summary class="cursor-pointer font-semibold text-sage-700">
-                    Lihat Data Harian
-                </summary>
-
-                <div class="max-h-64 overflow-auto mt-4 border border-slate-100 rounded-xl">
-                    <table class="w-full text-left text-sm">
-                        <thead class="bg-slate-50">
-                            <tr>
-                                <th scope="col" class="p-3 text-slate-600">
-                                    Tanggal
-                                </th>
-
-                                <th scope="col" class="p-3 text-slate-600">
-                                    Kunjungan
-                                </th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-                            @foreach($trend as $point)
-                                <tr class="border-t border-slate-100">
-                                    <td class="p-3 text-slate-600">
-                                        {{ $point['date'] }}
-                                    </td>
-
-                                    <td class="p-3 font-semibold text-sage-700">
-                                        {{ number_format($point['total'], 0, ',', '.') }}
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-            </details>
-        </section>
-
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-                <div>
-                    <h2 class="font-bold text-slate-800">
-                        Laporan Paling Sering Dibaca
-                    </h2>
-
-                    <p class="text-xs text-slate-500 mt-2">
-                        Hingga 10 laporan teratas dalam
-                        {{ $days }} hari terakhir.
-                    </p>
-                </div>
-
-                @forelse($top as $entry)
-                    @php
-                        $width = (
-                            $entry->total / $topMaximum
-                        ) * 100;
-                    @endphp
-
-                    <div>
-                        <div class="flex justify-between items-start gap-4 text-sm">
-                            <p class="text-slate-600 break-words min-w-0">
-                                <span class="font-bold text-sage-700">
-                                    {{ $loop->iteration }}.
+                                class="relative w-full max-w-7 rounded-t-md {{ $bar['total'] ? 'bg-sage-500' : 'bg-slate-100' }}"
+                                style="height:{{ max(2, round($bar['total'] / $maximum * 140)) }}px"
+                            >
+                                <span
+                                    class="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 text-[10px] font-semibold text-slate-600"
+                                    data-trend-total
+                                >
+                                    {{ $bar['total'] }}
                                 </span>
+                            </div>
+                        </div>
 
-                                {{ $titles[$entry->document_id] ?? 'Laporan tidak tersedia' }}
-                            </p>
+                        <div class="text-[10px] leading-4 text-slate-400 pt-2">
+                            <span class="block">
+                                {{ $bar['label'][0] }}
+                            </span>
 
-                            <span class="font-bold text-sage-700 shrink-0">
-                                {{ number_format($entry->total, 0, ',', '.') }}
+                            <span class="block">
+                                {{ $bar['label'][1] }}
                             </span>
                         </div>
-
-                        <div class="bg-sage-50 rounded-full h-2 mt-3 overflow-hidden">
-                            <div
-                                class="bg-sage-500 rounded-full h-2"
-                                style="width: {{ $width }}%;"
-                                aria-hidden="true"
-                            ></div>
-                        </div>
                     </div>
-                @empty
-                    <div class="bg-slate-50 rounded-xl p-6 text-center text-sm text-slate-500">
-                        Belum ada pembacaan laporan
-                        pada periode ini.
-                    </div>
-                @endforelse
-            </section>
-
-            <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-                <div>
-                    <h2 class="font-bold text-slate-800">
-                        Jenis Kasus Laporan Diterima
-                    </h2>
-
-                    <p class="text-xs text-slate-500 mt-2 leading-relaxed">
-                        Seluruh laporan yang sudah diterima,
-                        termasuk yang sedang disembunyikan.
-                        Tidak dibatasi periode aktivitas.
-                    </p>
-                </div>
-
-                @forelse($cases as $entry)
-                    @php
-                        $percentage = $caseTotal > 0
-                            ? ($entry->total / $caseTotal) * 100
-                            : 0;
-                    @endphp
-
-                    <div>
-                        <div class="flex justify-between items-start gap-3 text-sm">
-                            <p class="font-semibold text-slate-700">
-                                {{ $entry->case_type }}
-                            </p>
-
-                            <p class="text-slate-500">
-                                {{ number_format($entry->total, 0, ',', '.') }}
-                                laporan
-                                ·
-                                {{ number_format($percentage, 1, ',', '.') }}%
-                            </p>
-                        </div>
-
-                        <div class="bg-sage-50 h-3 rounded-full mt-3 overflow-hidden">
-                            <div
-                                class="bg-sage-500 h-3 rounded-full"
-                                style="width: {{ $percentage }}%;"
-                                aria-hidden="true"
-                            ></div>
-                        </div>
-                    </div>
-                @empty
-                    <div class="bg-slate-50 rounded-xl p-6 text-center text-sm text-slate-500">
-                        Belum ada laporan yang diterima.
-                    </div>
-                @endforelse
-
-                @if($caseTotal > 0)
-                    <p class="text-xs text-slate-400 border-t border-slate-100 pt-4">
-                        Total:
-                        {{ number_format($caseTotal, 0, ',', '.') }}
-                        laporan diterima.
-                    </p>
-                @endif
-            </section>
+                @endforeach
+            </div>
         </div>
+
+        <p class="text-[11px] text-slate-400">
+            {{ number_format(collect($trend)->sum('total')) }}
+            kunjungan dalam periode ini.
+        </p>
+    </section>
+
+    <section
+        id="dashboard-access-panel"
+        aria-labelledby="dashboard-access-title"
+        data-url="{{ route('admin.dashboard.access') }}"
+        class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
+    >
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <h2
+                    id="dashboard-access-title"
+                    class="font-bold text-sm text-slate-700"
+                >
+                    Pemantauan Akses
+                </h2>
+
+                <p class="text-xs text-slate-400 mt-1">
+                    Izin sementara berdasarkan penerima dan masa berlakunya.
+                </p>
+            </div>
+
+            <button
+                id="access-refresh"
+                type="button"
+                class="px-3 py-2 border rounded-lg text-xs font-semibold text-sage-700"
+            >
+                Muat Ulang
+            </button>
+        </div>
+
+        <p
+            id="access-loading"
+            role="status"
+            aria-live="polite"
+            class="text-xs text-slate-500"
+        >
+            Memuat daftar akses…
+        </p>
+
+        <div id="access-panel-body" aria-busy="true"></div>
+    </section>
+
+    <div class="grid lg:grid-cols-2 gap-4">
+        <section class="bg-white border rounded-2xl p-5">
+            <h2
+                class="text-sm font-bold text-slate-700 mb-4"
+                title="Berdasarkan seluruh log READ_DOCUMENT aktif."
+            >
+                Dokumen Paling Sering Diakses
+            </h2>
+
+            <div class="space-y-3">
+                @forelse($top as $row)
+                    <div class="flex justify-between gap-4 text-xs">
+                        <span class="text-slate-500 break-words">
+                            {{ $titles[$row->document_id] ?? 'Dokumen tidak tersedia' }}
+                        </span>
+
+                        <strong class="text-sage-700 shrink-0">
+                            {{ number_format($row->total) }}
+                        </strong>
+                    </div>
+                @empty
+                    <p class="text-xs text-slate-400">
+                        Belum ada akses dokumen.
+                    </p>
+                @endforelse
+            </div>
+        </section>
+
+        <section class="bg-white border rounded-2xl p-5">
+            <h2 class="text-sm font-bold text-slate-700 mb-4">
+                Jenis Kasus Dokumen Terbit
+            </h2>
+
+            <div class="space-y-4">
+                @forelse($cases as $case)
+                    <div>
+                        <div class="flex justify-between text-xs mb-2">
+                            <span class="text-slate-500">
+                                {{ $case->case_type }}
+                            </span>
+
+                            <strong class="text-sage-700">
+                                {{ $case->total }}
+                            </strong>
+                        </div>
+
+                        <div class="h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                                class="h-full bg-sage-500 rounded-full"
+                                style="width:{{ $stats['documents'] ? round($case->total / $stats['documents'] * 100) : 0 }}%"
+                            ></div>
+                        </div>
+                    </div>
+                @empty
+                    <p class="text-xs text-slate-400">
+                        Belum ada dokumen terbit.
+                    </p>
+                @endforelse
+            </div>
+        </section>
     </div>
+</div>
+
+<dialog
+    id="dashboard-details"
+    class="rounded-2xl p-0 border-0 backdrop:bg-slate-900/40"
+    style="width:min(48rem,calc(100vw - 2rem))"
+    aria-labelledby="dashboard-details-title"
+>
+    <div class="flex flex-col" style="max-height:88vh">
+        <header class="flex justify-between items-center gap-4 p-5 border-b shrink-0">
+            <h2
+                id="dashboard-details-title"
+                class="font-bold text-lg"
+            ></h2>
+
+            <button
+                type="button"
+                data-dialog-close
+                aria-label="Tutup rincian"
+                class="p-2 rounded-lg hover:bg-slate-100"
+            >
+                ✕
+            </button>
+        </header>
+
+        <div
+            id="dashboard-details-body"
+            class="p-5 overflow-y-auto"
+        ></div>
+    </div>
+</dialog>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const dialog = document.getElementById('dashboard-details');
+    const body = document.getElementById('dashboard-details-body');
+
+    let active;
+
+    async function load(url) {
+        active?.abort();
+
+        const controller = new AbortController();
+        active = controller;
+
+        body.textContent = 'Memuat rincian…';
+
+        try {
+            const response = await fetch(url, {
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                signal: controller.signal
+            });
+
+            if (response.redirected) {
+                window.location.assign(response.url);
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error();
+            }
+
+            const html = await response.text();
+
+            if (controller.signal.aborted) {
+                return;
+            }
+
+            body.innerHTML = html;
+            body.scrollTop = 0;
+
+            window.cmsNotify?.clear('dashboard-details');
+        } catch (error) {
+            if (error.name === 'AbortError') {
+                return;
+            }
+
+            body.textContent =
+                'Rincian gagal dimuat. Tutup lalu coba kembali.';
+
+            window.cmsNotify?.error(
+                'dashboard-details',
+                body.textContent
+            );
+        }
+    }
+
+    document.querySelectorAll(
+        '[data-dashboard-stat]'
+    ).forEach(button => {
+        button.addEventListener('click', () => {
+            document.getElementById(
+                'dashboard-details-title'
+            ).textContent = button.dataset.label;
+
+            dialog.showModal();
+            load(button.dataset.url);
+        });
+    });
+
+    body.addEventListener('click', event => {
+        const link = event.target.closest('.pagination a');
+
+        if (link) {
+            event.preventDefault();
+            load(link.href);
+        }
+    });
+
+    dialog.addEventListener('close', () => {
+        active?.abort();
+    });
+
+    const accessPanel = document.getElementById(
+        'dashboard-access-panel'
+    );
+
+    const accessBody = document.getElementById(
+        'access-panel-body'
+    );
+
+    const accessLoading = document.getElementById(
+        'access-loading'
+    );
+
+    const refresh = document.getElementById(
+        'access-refresh'
+    );
+
+    let accessUrl = accessPanel.dataset.url;
+    let accessRequest;
+
+    async function loadAccess(url) {
+        accessRequest?.abort();
+
+        const controller = new AbortController();
+        accessRequest = controller;
+
+        accessLoading.hidden = false;
+        accessLoading.textContent = 'Memuat daftar akses…';
+
+        accessBody.setAttribute('aria-busy', 'true');
+        refresh.disabled = true;
+
+        try {
+            const response = await fetch(url, {
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                signal: controller.signal
+            });
+
+            if (response.redirected) {
+                window.location.assign(response.url);
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error();
+            }
+
+            const html = await response.text();
+
+            if (controller.signal.aborted) {
+                return;
+            }
+
+            accessBody.querySelectorAll(
+                'dialog[open]'
+            ).forEach(item => {
+                item.close();
+            });
+
+            accessBody.innerHTML = html;
+            accessUrl = url;
+
+            accessLoading.hidden = true;
+
+            window.cmsNotify?.clear('access-panel');
+            window.lucide?.createIcons();
+        } catch (error) {
+            if (error.name === 'AbortError') {
+                return;
+            }
+
+            accessLoading.textContent =
+                'Daftar akses gagal dimuat. '
+                + 'Tekan Muat Ulang untuk mencoba kembali.';
+
+            window.cmsNotify?.error(
+                'access-panel',
+                accessLoading.textContent
+            );
+        } finally {
+            if (accessRequest === controller) {
+                accessBody.setAttribute('aria-busy', 'false');
+                refresh.disabled = false;
+            }
+        }
+    }
+
+    accessBody.addEventListener('click', event => {
+        const link = event.target.closest(
+            '[data-access-link], [data-access-pagination] a'
+        );
+
+        if (
+            link
+            && !event.ctrlKey
+            && !event.metaKey
+            && !event.shiftKey
+            && !event.altKey
+        ) {
+            event.preventDefault();
+            loadAccess(link.href);
+        }
+    });
+
+    accessBody.addEventListener('submit', event => {
+        const filter = event.target.closest(
+            'form[data-access-filter]'
+        );
+
+        if (!filter) {
+            return;
+        }
+
+        event.preventDefault();
+
+        const url = new URL(
+            filter.action,
+            window.location.href
+        );
+
+        url.search = new URLSearchParams(
+            new FormData(filter)
+        ).toString();
+
+        loadAccess(url.href);
+    });
+
+    refresh.addEventListener('click', () => {
+        loadAccess(accessUrl);
+    });
+
+    loadAccess(accessUrl);
+
+    const form = document.querySelector(
+        'input[name="start"]'
+    ).form;
+
+    form.elements.start.addEventListener('change', () => {
+        form.elements.end.min = form.elements.start.value;
+    });
+});
+</script>
 @endsection

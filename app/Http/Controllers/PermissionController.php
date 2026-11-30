@@ -3,145 +3,275 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
+use App\Models\Role;
 use App\Models\User;
+use App\Support\RoleCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class PermissionController extends Controller
 {
     public function index(Request $request)
     {
+        $roles = Role::orderBy('id')->get();
+
+        $selected = $request->input(
+            'role',
+            $roles->firstWhere('slug', 'mahasiswa')?->slug
+                ?? $roles->first()?->slug
+        );
+
+        $request->merge([
+            'role' => $selected,
+        ]);
+
         $request->validate([
             'role' => [
-                'nullable',
-                Rule::in(array_keys(config('cms.roles'))),
+                'required',
+                Rule::in($roles->pluck('slug')->all()),
             ],
-
-            'user_id' => 'nullable|integer|exists:users,id',
         ]);
 
-        $target = $request->filled('user_id')
-            ? User::findOrFail($request->user_id)
-            : null;
+        $role = $selected;
+        $saved = app(RoleCatalog::class)->permissions($role);
+        $defaults = config('cms.defaults.'.$role, []);
+        $allowed = [];
 
-        $users = User::orderBy('name')->get();
+        foreach (config('cms.permissions') as $key => $label) {
+            $allowed[$key] = array_key_exists($key, $saved)
+                ? (bool) $saved[$key]
+                : (
+                    in_array('*', $defaults, true)
+                    || in_array($key, $defaults, true)
+                );
+        }
 
-        $role = $request
-            ->string('role', 'mahasiswa')
-            ->toString();
+        $archived = Role::onlyTrashed()
+            ->orderBy('name')
+            ->get();
 
-        $rolePermissions = DB::table('role_permissions')
-            ->get()
-            ->groupBy('role');
-
-        $overrides = $target
-            ? DB::table('user_permissions')
-                ->where('user_id', $target->id)
-                ->pluck('allowed', 'permission')
-            : collect();
-
-        return view('cms.permissions', [
-            'users' => $users,
-            'target' => $target,
-            'role' => $role,
-            'rolePermissions' => $rolePermissions,
-            'overrides' => $overrides,
-        ]);
+        return view(
+            'cms.permissions',
+            compact('roles', 'role', 'allowed', 'archived')
+        );
     }
 
     public function store(Request $request)
     {
         $data = $request->validate([
-            'scope' => 'required|in:role,user',
-
+            'scope' => 'required|in:role',
             'role' => [
-                'required_if:scope,role',
-                Rule::in(array_keys(config('cms.roles'))),
+                'required',
+                Rule::in(
+                    array_keys(app(RoleCatalog::class)->options())
+                ),
             ],
-
-            'user_id' => 'required_if:scope,user'
-                .'|nullable|exists:users,id',
-
             'permissions' => 'nullable|array',
-
-            'permissions.*' => 'required|in:allow,deny,inherit',
+            'permissions.*' => 'required|in:allow,deny',
         ]);
 
         $entries = $data['permissions'] ?? [];
 
-        foreach (array_keys($entries) as $permission) {
+        foreach (array_keys($entries) as $key) {
             abort_unless(
-                array_key_exists(
-                    $permission,
-                    config('cms.permissions')
-                ),
+                array_key_exists($key, config('cms.permissions')),
                 422
             );
         }
 
-        DB::transaction(function () use (
-            $data,
-            $entries
+        if (
+            $data['role'] === 'admin'
+            && ($entries['manage_permissions'] ?? 'deny') !== 'allow'
         ) {
-            $admins = User::where('role', 'admin')
+            throw ValidationException::withMessages([
+                'permissions' =>
+                    'Role Admin harus tetap memiliki Kelola Hak Akses.',
+            ]);
+        }
+
+        if (
+            ($entries['read_all'] ?? '') === 'allow'
+            && ($entries['read'] ?? '') !== 'allow'
+        ) {
+            throw ValidationException::withMessages([
+                'permissions' =>
+                    'Aktifkan Baca laporan sebelum Baca tanpa izin sementara.',
+            ]);
+        }
+
+        if (
+            ($entries['upload_direct'] ?? '') === 'allow'
+            && ($entries['upload'] ?? '') !== 'allow'
+        ) {
+            throw ValidationException::withMessages([
+                'permissions' =>
+                    'Aktifkan Upload laporan sebelum Upload langsung.',
+            ]);
+        }
+
+        DB::transaction(function () use ($data, $entries) {
+            Role::where('slug', $data['role'])
                 ->lockForUpdate()
-                ->get();
+                ->firstOrFail();
 
-            $isRoleScope = $data['scope'] === 'role';
-
-            $table = $isRoleScope
-                ? 'role_permissions'
-                : 'user_permissions';
-
-            $target = $isRoleScope
-                ? ['role' => $data['role']]
-                : ['user_id' => $data['user_id']];
-
-            DB::table($table)
-                ->where($target)
-                ->delete();
-
-            foreach (
-                config('cms.permissions') as $permission => $label
-            ) {
-                $choice = $entries[$permission]
-                    ?? ($isRoleScope ? 'deny' : 'inherit');
-
-                if ($choice !== 'inherit') {
-                    DB::table($table)->insert(
-                        $target + [
-                            'permission' => $permission,
-                            'allowed' => $choice === 'allow',
-                        ]
-                    );
-                }
+            foreach (config('cms.permissions') as $key => $label) {
+                DB::table('role_permissions')->updateOrInsert(
+                    [
+                        'role' => $data['role'],
+                        'permission' => $key,
+                    ],
+                    [
+                        'allowed' =>
+                            ($entries[$key] ?? 'deny') === 'allow',
+                        'deleted_at' => null,
+                        'deleted_batch_id' => null,
+                    ]
+                );
             }
-
-            $hasPermissionAdministrator = $admins->contains(
-                function ($admin) {
-                    return $admin
-                        ->fresh()
-                        ->permits('manage_permissions');
-                }
-            );
-
-            abort_unless(
-                $hasPermissionAdministrator,
-                422,
-                'Minimal satu admin harus tetap dapat '
-                    .'mengelola hak akses.'
-            );
 
             ActivityLog::record(
                 'PERMISSIONS_UPDATED',
-                'Pengaturan hak akses diperbarui'
+                'Izin role '.$data['role'].' diperbarui'
             );
         });
 
+        app(RoleCatalog::class)->refresh();
+
         return back()->with(
             'success',
-            'Hak akses diperbarui.'
+            'Izin seluruh anggota role diperbarui.'
         );
+    }
+
+    public function createRole(Request $request)
+    {
+        $request->merge([
+            'slug' => strtolower(trim((string) $request->slug)),
+        ]);
+
+        $data = $request->validate([
+            'slug' => [
+                'required',
+                'regex:/^[a-z][a-z0-9_]{0,31}$/',
+                Rule::notIn([
+                    'setup_admin',
+                    'setup_disabled',
+                ]),
+                Rule::unique('cms_roles', 'slug'),
+            ],
+            'name' => [
+                'required',
+                'string',
+                'max:80',
+                Rule::unique('cms_roles', 'name'),
+            ],
+            'description' => 'nullable|string|max:500',
+        ]);
+
+        Role::create($data + [
+            'is_protected' => false,
+        ]);
+
+        app(RoleCatalog::class)->refresh();
+
+        ActivityLog::record(
+            'CREATE_ROLE',
+            'Role '.$data['slug'].' dibuat tanpa izin awal'
+        );
+
+        return redirect()
+            ->route('permissions.index', [
+                'role' => $data['slug'],
+            ])
+            ->with(
+                'success',
+                'Role dibuat. Pilih izin yang diperlukan, lalu simpan.'
+            );
+    }
+
+    public function archiveRole(Request $request, $id)
+    {
+        DB::transaction(function () use ($id) {
+            $role = Role::lockForUpdate()->findOrFail($id);
+
+            abort_if(
+                $role->is_protected,
+                422,
+                'Role inti ini tidak dapat diarsipkan.'
+            );
+
+            if (
+                User::withTrashed()
+                    ->where('role', $role->slug)
+                    ->exists()
+            ) {
+                throw ValidationException::withMessages([
+                    'role' =>
+                        'Role masih digunakan anggota, termasuk akun arsip. '
+                        .'Pindahkan role anggota terlebih dahulu.',
+                ]);
+            }
+
+            DB::table('role_permissions')
+                ->where('role', $role->slug)
+                ->whereNull('deleted_at')
+                ->update([
+                    'deleted_at' => now(),
+                ]);
+
+            $role->delete();
+
+            ActivityLog::record(
+                'ARCHIVE_ROLE',
+                'Role '.$role->slug.' diarsipkan'
+            );
+        });
+
+        app(RoleCatalog::class)->refresh();
+
+        return redirect()
+            ->route('permissions.index')
+            ->with('success', 'Role diarsipkan.');
+    }
+
+    public function restoreRole(Request $request, $id)
+    {
+        DB::transaction(function () use ($id) {
+            $role = Role::onlyTrashed()
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            $role->restore();
+
+            foreach (config('cms.permissions') as $key => $label) {
+                DB::table('role_permissions')->updateOrInsert(
+                    [
+                        'role' => $role->slug,
+                        'permission' => $key,
+                    ],
+                    [
+                        'allowed' => false,
+                        'deleted_at' => null,
+                        'deleted_batch_id' => null,
+                    ]
+                );
+            }
+
+            ActivityLog::record(
+                'RESTORE_ROLE',
+                'Role '.$role->slug.' dipulihkan tanpa izin'
+            );
+        });
+
+        app(RoleCatalog::class)->refresh();
+
+        return redirect()
+            ->route('permissions.index')
+            ->with(
+                'success',
+                'Role dipulihkan tanpa izin. Atur kembali izin role.'
+            );
     }
 }

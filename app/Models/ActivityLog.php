@@ -3,9 +3,12 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class ActivityLog extends Model
 {
+    use SoftDeletes;
+
     protected $fillable = [
         'user_id',
         'document_id',
@@ -32,6 +35,7 @@ class ActivityLog extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class, 'user_id');
+        return $this->belongsTo(User::class, 'user_id')
+            ->withTrashed();
     }
 }

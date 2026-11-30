@@ -1,423 +1,361 @@
 @extends('layouts.app', ['title' => 'Hak Akses'])
 
 @section('content')
-    @php
-        $roles = config('cms.roles');
-        $permissions = config('cms.permissions');
-
-        $defaults = config(
-            'cms.defaults.'.$role,
-            []
-        );
-
-        $savedRolePermissions = $rolePermissions[$role]
-            ?? collect();
-
-        $permissionNotes = [
-            'read_all' => 'Izin Baca laporan juga harus aktif. Tidak memerlukan izin baca sementara.',
-
-            'upload_direct' => 'Izin Upload laporan juga harus aktif. Upload tanpa izin sementara dan langsung diterima tanpa review.',
-
-            'review_uploads' => 'Memeriksa PDF dan memberi keputusan terima, perlu revisi, atau tolak.',
-
-            'manage_documents' => 'Mengubah metadata dan visibilitas laporan.',
-
-            'manage_users' => 'Kelola anggota dan import Excel. Pengelolaan dosen/admin juga memerlukan Kelola hak akses.',
-
-            'manage_permissions' => 'Mengubah izin role dan pengecualian akun. Berikan hanya kepada pengelola yang dipercaya.',
-        ];
-    @endphp
-
-    <div class="max-w-5xl mx-auto space-y-6">
+<div class="max-w-6xl mx-auto space-y-5">
+    <div class="flex flex-wrap justify-between items-center gap-3">
         <div>
-            <h1 class="text-2xl font-bold text-slate-800 tracking-tight">
+            <h1 class="text-2xl font-bold text-slate-800">
                 Hak Akses
             </h1>
 
-            <p class="text-xs text-slate-500 mt-2 leading-relaxed">
-                Atur izin seluruh anggota role atau berikan
-                pengecualian untuk satu akun.
-                Pengaturan akun memiliki prioritas lebih tinggi
-                daripada pengaturan role.
+            <p class="text-xs text-slate-500 mt-2">
+                Izin berlaku untuk seluruh anggota role.
+                Tidak ada pengecualian per akun.
             </p>
         </div>
 
-        <section class="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
-            <div class="p-5 border-b border-slate-100 flex items-center gap-3">
-                <div class="p-2.5 rounded-xl bg-sage-50 text-sage-600">
-                    <i
-                        data-lucide="shield-check"
-                        class="w-5 h-5"
-                    ></i>
-                </div>
+        <button
+            type="button"
+            data-open-dialog="role-manager"
+            class="px-4 py-2.5 border rounded-xl bg-white text-sage-700 text-xs font-bold"
+        >
+            Kelola Role
+        </button>
+    </div>
 
-                <div>
-                    <h2 class="font-bold text-sm text-slate-800">
-                        Pengaturan per Role
-                    </h2>
+    <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-5">
+        <form
+            id="role-picker-form"
+            action="{{ route('permissions.index') }}"
+            method="GET"
+        >
+            <label class="block text-xs font-bold text-slate-600">
+                Pilih role
 
-                    <p class="text-[11px] text-slate-400 mt-1">
-                        Pilih role untuk langsung memuat pengaturannya.
-                    </p>
-                </div>
-            </div>
-
-            <div class="p-5 space-y-5">
-                <form
-                    id="role-picker-form"
-                    method="GET"
-                    action="{{ route('permissions.index') }}"
+                <select
+                    id="role-picker"
+                    name="role"
+                    class="block mt-2 border rounded-xl p-3 text-sm w-full sm:max-w-sm"
                 >
-                    @if($target)
+                    @foreach($roles as $item)
+                        <option
+                            value="{{ $item->slug }}"
+                            @selected($role === $item->slug)
+                        >
+                            {{ $item->name }}
+                        </option>
+                    @endforeach
+                </select>
+            </label>
+
+            <p
+                class="text-xs text-slate-400 mt-2"
+                id="role-picker-status"
+            >
+                Simpan perubahan sebelum berpindah role.
+            </p>
+        </form>
+
+        <form
+            id="role-permissions-form"
+            action="{{ route('permissions.store') }}"
+            method="POST"
+            class="space-y-4 border-t pt-5"
+        >
+            @csrf
+
+            <input type="hidden" name="scope" value="role">
+            <input type="hidden" name="role" value="{{ $role }}">
+
+            <div class="grid md:grid-cols-2 gap-3">
+                @foreach(config('cms.permissions') as $key => $label)
+                    @php
+                        $locked = $role === 'admin'
+                            && $key === 'manage_permissions';
+
+                        $checked = $locked || (
+                            old('role') === $role
+                                ? old('permissions.'.$key) === 'allow'
+                                : ($allowed[$key] ?? false)
+                        );
+                    @endphp
+
+                    @if($locked)
                         <input
                             type="hidden"
-                            name="user_id"
-                            value="{{ $target->id }}"
+                            name="permissions[{{ $key }}]"
+                            value="allow"
                         >
                     @endif
 
-                    <label class="block text-xs font-semibold text-slate-700">
-                        Role
-
-                        <select
-                            id="role-picker"
-                            name="role"
-                            aria-describedby="role-picker-status"
-                            class="block mt-2 w-full sm:max-w-xs bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs focus:outline-none focus:border-sage-600"
+                    <label class="flex items-start gap-3 border border-slate-200 rounded-xl p-4 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            name="permissions[{{ $key }}]"
+                            value="allow"
+                            @checked($checked)
+                            @disabled($locked)
+                            class="mt-1 accent-sage-600"
                         >
-                            @foreach($roles as $key => $label)
-                                <option
-                                    value="{{ $key }}"
-                                    @selected($role === $key)
-                                >
-                                    {{ $label }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </label>
 
-                    <p
-                        id="role-picker-status"
-                        role="status"
-                        aria-live="polite"
-                        class="text-[11px] text-slate-400 mt-2"
-                    >
-                        Simpan perubahan checkbox sebelum
-                        berpindah ke role lain.
-                    </p>
-                </form>
+                        <span>
+                            <span class="block text-xs font-bold text-slate-700">
+                                {{ $label }}
+                            </span>
 
-                <form
-                    method="POST"
-                    action="{{ route('permissions.store') }}"
-                    class="space-y-5 border-t border-slate-100 pt-5"
-                >
-                    @csrf
+                            <span class="block text-xs leading-5 text-slate-400 mt-1">
+                                {{ config('cms.permission_descriptions.'.$key) }}
 
-                    <input
-                        type="hidden"
-                        name="scope"
-                        value="role"
-                    >
-
-                    <input
-                        type="hidden"
-                        name="role"
-                        value="{{ $role }}"
-                    >
-
-                    <div class="flex flex-wrap items-center justify-between gap-3">
-                        <h3 class="text-xs font-bold text-slate-700">
-                            Fitur yang diizinkan
-                        </h3>
-
-                        <span class="bg-sage-50 text-sage-700 rounded-lg px-3 py-1.5 text-[10px] font-bold">
-                            {{ $roles[$role] ?? $role }}
+                                @if($locked)
+                                    Izin ini dipertahankan untuk mencegah
+                                    kehilangan akses pengelola.
+                                @endif
+                            </span>
                         </span>
-                    </div>
-
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        @foreach($permissions as $permission => $label)
-                            @php
-                                $saved = $savedRolePermissions
-                                    ->firstWhere(
-                                        'permission',
-                                        $permission
-                                    );
-
-                                $defaultAllowed = in_array(
-                                    '*',
-                                    $defaults,
-                                    true
-                                ) || in_array(
-                                    $permission,
-                                    $defaults,
-                                    true
-                                );
-
-                                $allowed = $saved
-                                    ? (bool) $saved->allowed
-                                    : $defaultAllowed;
-                            @endphp
-
-                            <label class="flex items-start gap-3 p-4 bg-slate-50/50 border border-slate-200 rounded-xl cursor-pointer hover:border-sage-500 transition">
-                                <input
-                                    type="checkbox"
-                                    name="permissions[{{ $permission }}]"
-                                    value="allow"
-                                    @checked($allowed)
-                                    class="mt-0.5 w-4 h-4 shrink-0 accent-[#4a6b5d]"
-                                >
-
-                                <span>
-                                    <span class="block text-xs font-semibold text-slate-700">
-                                        {{ $label }}
-                                    </span>
-
-                                    @if(isset($permissionNotes[$permission]))
-                                        <span class="block mt-1.5 text-[11px] text-slate-400 leading-relaxed">
-                                            {{ $permissionNotes[$permission] }}
-                                        </span>
-                                    @endif
-                                </span>
-                            </label>
-                        @endforeach
-                    </div>
-
-                    <p class="text-[11px] text-slate-400 leading-relaxed">
-                        Fitur yang tidak dicentang dinonaktifkan
-                        untuk role ini. Pengecualian akun tetap
-                        berlaku. Izin sementara baca/upload tetap
-                        diperlukan kecuali izin tanpa batas
-                        sementara yang sesuai diaktifkan.
-                    </p>
-
-                    <button
-                        type="submit"
-                        class="bg-sage-600 hover:bg-sage-700 text-white px-5 py-3 rounded-xl text-xs font-bold transition"
-                    >
-                        Simpan Izin Role
-                    </button>
-                </form>
-            </div>
-        </section>
-
-        <section class="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
-            <div class="p-5 border-b border-slate-100 flex items-center gap-3">
-                <div class="p-2.5 rounded-xl bg-sage-50 text-sage-600">
-                    <i
-                        data-lucide="user-cog"
-                        class="w-5 h-5"
-                    ></i>
-                </div>
-
-                <div>
-                    <h2 class="font-bold text-sm text-slate-800">
-                        Pengecualian per Akun
-                    </h2>
-
-                    <p class="text-[11px] text-slate-400 mt-1">
-                        Atur satu akun tanpa mengubah anggota
-                        role lainnya.
-                    </p>
-                </div>
+                    </label>
+                @endforeach
             </div>
 
-            <div class="p-5 space-y-5">
-                <form
-                    method="GET"
-                    action="{{ route('permissions.index') }}"
-                    class="flex flex-wrap items-end gap-3"
-                >
-                    <input
-                        type="hidden"
-                        name="role"
-                        value="{{ $role }}"
-                    >
+            <button
+                type="submit"
+                class="px-5 py-3 bg-sage-600 text-white rounded-xl text-xs font-bold"
+            >
+                Simpan Izin Role
+            </button>
+        </form>
+    </section>
+</div>
 
-                    <label class="block flex-1 min-w-0 text-xs font-semibold text-slate-700">
-                        Akun
+<dialog
+    id="role-manager"
+    class="rounded-2xl p-0 border-0 backdrop:bg-slate-900/40"
+    style="width:min(42rem,calc(100vw - 2rem))"
+    aria-labelledby="role-manager-title"
+>
+    <div class="flex flex-col" style="max-height:88vh">
+        <header class="flex justify-between items-center gap-3 p-5 border-b shrink-0">
+            <h2 id="role-manager-title" class="font-bold text-lg">
+                Kelola Role
+            </h2>
 
-                        <select
-                            name="user_id"
+            <button
+                type="button"
+                data-dialog-close
+                aria-label="Tutup kelola role"
+                class="p-2 rounded-lg hover:bg-slate-100"
+            >
+                ✕
+            </button>
+        </header>
+
+        <div class="p-5 space-y-5 overflow-y-auto">
+            <form
+                method="POST"
+                action="{{ route('roles.store') }}"
+                class="space-y-3"
+            >
+                @csrf
+
+                <h3 class="font-bold text-sm text-slate-700">
+                    Tambah role
+                </h3>
+
+                <div class="grid sm:grid-cols-2 gap-3">
+                    <label class="text-xs font-semibold">
+                        Nama role
+
+                        <input
+                            name="name"
                             required
-                            class="block mt-2 w-full max-w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs"
+                            maxlength="80"
+                            value="{{ old('name') }}"
+                            placeholder="Nama yang ditampilkan"
+                            class="block mt-2 border rounded-xl p-3 text-sm w-full"
                         >
-                            <option value="">
-                                Pilih akun
-                            </option>
-
-                            @foreach($users as $member)
-                                <option
-                                    value="{{ $member->id }}"
-                                    @selected($target?->id === $member->id)
-                                >
-                                    {{ $member->name }}
-                                    — {{ $member->email }}
-                                </option>
-                            @endforeach
-                        </select>
                     </label>
 
-                    <button
-                        type="submit"
-                        class="bg-sage-50 hover:bg-sage-100 text-sage-700 px-4 py-3 rounded-xl text-xs font-bold transition"
-                    >
-                        Tampilkan Akun
-                    </button>
-                </form>
-
-                @if($target)
-                    <div class="bg-sage-50 border border-sage-100 rounded-xl p-4 space-y-1">
-                        <p class="text-xs font-bold text-sage-800">
-                            {{ $target->name }}
-                        </p>
-
-                        <p class="text-[11px] text-sage-700 break-words">
-                            {{ $target->email }}
-                        </p>
-
-                        <p class="text-[10px] text-sage-600">
-                            Role:
-                            {{ $roles[$target->role] ?? $target->role }}
-                        </p>
-                    </div>
-
-                    <div class="text-[11px] text-slate-500 leading-relaxed space-y-1">
-                        <p>
-                            <strong>Ikuti Role:</strong>
-                            gunakan pengaturan role akun.
-                        </p>
-
-                        <p>
-                            <strong>Izinkan:</strong>
-                            aktifkan fitur khusus untuk akun ini.
-                        </p>
-
-                        <p>
-                            <strong>Larang:</strong>
-                            nonaktifkan fitur meskipun role
-                            mengizinkannya. Izin sementara tidak
-                            mengalahkan Larang pada fitur
-                            baca/upload.
-                        </p>
-                    </div>
-
-                    <form
-                        method="POST"
-                        action="{{ route('permissions.store') }}"
-                        class="space-y-5"
-                    >
-                        @csrf
+                    <label class="text-xs font-semibold">
+                        Kode role
 
                         <input
-                            type="hidden"
-                            name="scope"
-                            value="user"
+                            name="slug"
+                            required
+                            maxlength="32"
+                            pattern="[a-z][a-z0-9_]{0,31}"
+                            value="{{ old('slug') }}"
+                            placeholder="huruf_kecil"
+                            class="block mt-2 border rounded-xl p-3 text-sm w-full"
                         >
+                    </label>
+                </div>
 
-                        <input
-                            type="hidden"
-                            name="user_id"
-                            value="{{ $target->id }}"
-                        >
+                <p class="text-xs text-slate-400">
+                    Kode dipakai saat impor Excel. Gunakan huruf kecil,
+                    angka, dan garis bawah. Role baru belum memiliki izin.
+                </p>
 
-                        <div class="space-y-3">
-                            @foreach($permissions as $permission => $label)
-                                @php
-                                    $hasOverride = $overrides->has(
-                                        $permission
-                                    );
+                <label class="block text-xs font-semibold">
+                    Deskripsi role
 
-                                    $overrideAllowed = $hasOverride
-                                        && (bool) $overrides[$permission];
-                                @endphp
+                    <textarea
+                        name="description"
+                        maxlength="500"
+                        rows="2"
+                        class="block mt-2 border rounded-xl p-3 text-sm w-full"
+                    >{{ old('description') }}</textarea>
+                </label>
 
-                                <label class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 border border-slate-200 rounded-xl p-4">
-                                    <span class="min-w-0">
-                                        <span class="block text-xs font-semibold text-slate-700">
-                                            {{ $label }}
-                                        </span>
+                <button
+                    type="submit"
+                    class="px-4 py-2.5 bg-sage-600 text-white rounded-xl text-xs font-bold"
+                >
+                    Tambah Role
+                </button>
+            </form>
 
-                                        @if(isset($permissionNotes[$permission]))
-                                            <span class="block mt-1.5 text-[11px] text-slate-400 leading-relaxed">
-                                                {{ $permissionNotes[$permission] }}
-                                            </span>
-                                        @endif
-                                    </span>
+            <section class="border-t pt-4 space-y-2">
+                <h3 class="font-bold text-sm">
+                    Role aktif
+                </h3>
 
-                                    <select
-                                        name="permissions[{{ $permission }}]"
-                                        class="border border-slate-200 bg-slate-50 rounded-lg p-2.5 text-xs shrink-0 sm:min-w-[140px]"
-                                    >
-                                        <option
-                                            value="inherit"
-                                            @selected(!$hasOverride)
-                                        >
-                                            Ikuti Role
-                                        </option>
+                @foreach($roles as $item)
+                    <div class="border rounded-xl p-3 flex justify-between items-start gap-3">
+                        <div class="min-w-0">
+                            <strong class="text-sm">
+                                {{ $item->name }}
+                            </strong>
 
-                                        <option
-                                            value="allow"
-                                            @selected($hasOverride && $overrideAllowed)
-                                        >
-                                            Izinkan
-                                        </option>
+                            <p class="text-xs text-slate-400">
+                                {{ $item->slug }}
+                            </p>
 
-                                        <option
-                                            value="deny"
-                                            @selected($hasOverride && !$overrideAllowed)
-                                        >
-                                            Larang
-                                        </option>
-                                    </select>
-                                </label>
-                            @endforeach
+                            @if($item->description)
+                                <p class="text-xs text-slate-500 mt-1 break-words">
+                                    {{ $item->description }}
+                                </p>
+                            @endif
                         </div>
 
-                        <button
-                            type="submit"
-                            class="bg-sage-600 hover:bg-sage-700 text-white px-5 py-3 rounded-xl text-xs font-bold transition"
-                        >
-                            Simpan Pengecualian Akun
-                        </button>
-                    </form>
-                @else
-                    <div class="border border-dashed border-slate-200 rounded-xl p-6 text-center text-xs text-slate-400">
-                        Pilih akun terlebih dahulu untuk melihat
-                        pengecualian hak aksesnya.
+                        @if($item->is_protected)
+                            <span class="text-xs text-slate-400 shrink-0">
+                                Role inti
+                            </span>
+                        @else
+                            <form
+                                method="POST"
+                                action="{{ route('roles.destroy', $item->id) }}"
+                                data-confirm="Arsipkan role ini? Role yang masih digunakan anggota tidak dapat diarsipkan."
+                            >
+                                @csrf
+                                @method('DELETE')
+
+                                <button
+                                    type="submit"
+                                    class="text-xs text-rose-600 font-semibold"
+                                >
+                                    Arsipkan
+                                </button>
+                            </form>
+                        @endif
                     </div>
-                @endif
-            </div>
-        </section>
+                @endforeach
+            </section>
 
-        <p class="text-[11px] text-slate-400 leading-relaxed">
-            Minimal satu admin harus tetap memiliki izin
-            Kelola Hak Akses. Perubahan berlaku pada
-            permintaan halaman berikutnya.
-        </p>
+            @if($archived->isNotEmpty())
+                <section class="border-t pt-4 space-y-2">
+                    <h3 class="font-bold text-sm">
+                        Role diarsipkan
+                    </h3>
+
+                    @foreach($archived as $item)
+                        <div class="border rounded-xl p-3 flex justify-between gap-3 items-center">
+                            <div>
+                                <strong class="text-sm">
+                                    {{ $item->name }}
+                                </strong>
+
+                                <p class="text-xs text-slate-400">
+                                    {{ $item->slug }}
+                                </p>
+                            </div>
+
+                            <form
+                                method="POST"
+                                action="{{ route('roles.restore', $item->id) }}"
+                            >
+                                @csrf
+
+                                <button
+                                    type="submit"
+                                    class="text-xs text-sage-700 font-bold"
+                                >
+                                    Pulihkan Tanpa Izin
+                                </button>
+                            </form>
+                        </div>
+                    @endforeach
+                </section>
+            @endif
+        </div>
     </div>
+</dialog>
 
-    <script>
-        document.addEventListener('DOMContentLoaded', function () {
-            const rolePicker = document.getElementById(
-                'role-picker'
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const picker = document.getElementById('role-picker');
+    const pickerForm = document.getElementById('role-picker-form');
+    const pickerStatus = document.getElementById('role-picker-status');
+
+    picker.addEventListener('change', () => {
+        pickerStatus.textContent = 'Memuat role…';
+        pickerForm.requestSubmit();
+    });
+
+    const form = document.getElementById('role-permissions-form');
+
+    form.addEventListener('change', () => {
+        const checked = key => {
+            const input = form.querySelector(
+                `input[type="checkbox"][name="permissions[${key}]"]`
             );
 
-            const pickerForm = document.getElementById(
-                'role-picker-form'
+            return input?.checked;
+        };
+
+        const errors = [];
+
+        if (checked('read_all') && !checked('read')) {
+            errors.push(
+                'Aktifkan Baca laporan sebelum Baca tanpa izin sementara.'
             );
+        }
 
-            const status = document.getElementById(
-                'role-picker-status'
+        if (checked('upload_direct') && !checked('upload')) {
+            errors.push(
+                'Aktifkan Upload laporan sebelum Upload langsung.'
             );
+        }
 
-            rolePicker.addEventListener('change', function () {
-                status.textContent =
-                    'Memuat pengaturan role…';
+        if (errors.length) {
+            window.cmsNotify?.error(
+                'permission-dependency',
+                errors.join(' ')
+            );
+        } else {
+            window.cmsNotify?.clear('permission-dependency');
+            window.cmsNotify?.clearField('permissions');
+        }
+    });
 
-                pickerForm.requestSubmit();
-            });
-        });
-    </script>
+    const hasRoleErrors = @json(
+        $errors->has('slug')
+        || $errors->has('name')
+        || $errors->has('description')
+    );
+
+    if (hasRoleErrors) {
+        document.getElementById('role-manager').showModal();
+    }
+});
+</script>
 @endsection

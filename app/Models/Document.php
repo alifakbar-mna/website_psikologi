@@ -4,14 +4,13 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Document extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
-    protected $guarded = [
-        'id',
-    ];
+    protected $guarded = ['id'];
 
     protected $casts = [
         'reviewed_at' => 'datetime',
@@ -32,7 +31,8 @@ class Document extends Model
 
     public function isPublished(): bool
     {
-        return $this->review_status === 'approved'
+        return ! $this->trashed()
+            && $this->review_status === 'approved'
             && $this->status === 'open'
             && $this->category
             && ! $this->category->is_hidden;
@@ -55,12 +55,14 @@ class Document extends Model
 
     public function uploader()
     {
-        return $this->belongsTo(User::class, 'uploaded_by');
+        return $this->belongsTo(User::class, 'uploaded_by')
+            ->withTrashed();
     }
 
     public function reviewer()
     {
-        return $this->belongsTo(User::class, 'reviewed_by');
+        return $this->belongsTo(User::class, 'reviewed_by')
+            ->withTrashed();
     }
 
     public function bookmarks()

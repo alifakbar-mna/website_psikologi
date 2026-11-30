@@ -9,50 +9,41 @@
     ];
 @endphp
 
-<div class="max-w-6xl mx-auto space-y-6">
-    <div class="flex items-center gap-3">
-        <div class="p-3 bg-sage-100 text-sage-700 rounded-2xl">
-            <i data-lucide="user-check" class="w-6 h-6"></i>
-        </div>
+<div class="max-w-6xl mx-auto space-y-5">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800">
+            Persetujuan Akses
+        </h1>
 
-        <div>
-            <h1 class="text-2xl font-bold text-slate-800">
-                Persetujuan Akses
-            </h1>
-
-            <p class="text-xs text-slate-500 mt-1">
-                Tinjau permohonan baca dan upload.
-                Pemeriksaan isi laporan ada di Review Upload.
-            </p>
-        </div>
+        <p class="text-xs text-slate-500 mt-2">
+            Tinjau izin baca dan upload.
+            Pemeriksaan isi laporan ada di Review Upload.
+        </p>
     </div>
 
-    <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">
         Menunggu persetujuan ({{ $pendingRequests->count() }})
     </h2>
 
     <div class="grid md:grid-cols-2 gap-4">
         @forelse($pendingRequests as $req)
             <article
-                class="bg-white p-5 rounded-2xl border border-amber-200/80 shadow-sm space-y-4"
+                class="bg-white border border-amber-200 rounded-2xl p-5 space-y-4 shadow-sm"
             >
-                <div class="flex items-center justify-between gap-3">
+                <div class="flex justify-between gap-2">
                     <span
-                        class="px-2.5 py-1 bg-amber-50 text-amber-700 text-xs font-bold rounded-lg border border-amber-200"
+                        class="px-2 py-1 bg-amber-50 text-amber-700 rounded-lg text-xs font-bold"
                     >
                         {{ $types[$req->request_type] ?? $req->request_type }}
                     </span>
 
-                    <time
-                        class="text-xs text-slate-400"
-                        title="{{ $req->created_at->format('d M Y H:i') }}"
-                    >
+                    <span class="text-xs text-slate-400">
                         {{ $req->created_at->diffForHumans() }}
-                    </time>
+                    </span>
                 </div>
 
                 <div>
-                    <h3 class="text-sm font-bold text-slate-800">
+                    <h3 class="font-bold text-sm text-slate-700">
                         {{ $req->user?->name ?? 'Akun tidak tersedia' }}
                     </h3>
 
@@ -61,62 +52,60 @@
                     </p>
 
                     <p class="text-xs text-slate-400 mt-1">
-                        Angkatan: {{ $req->user?->angkatan ?: '—' }}
+                        Angkatan {{ $req->user?->angkatan ?: '—' }}
+                        {{ $req->user?->trashed()
+                            ? ' · Akun diarsipkan'
+                            : '' }}
                     </p>
                 </div>
 
                 <div
-                    class="bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs space-y-2"
+                    class="bg-slate-50 rounded-xl border border-slate-100 p-3 text-xs space-y-2"
                 >
-                    <p class="text-slate-700">
+                    <p>
                         <strong>Target:</strong>
-
                         {{ $req->document?->title
                             ?? ($req->request_type === 'upload'
                                 ? 'Upload laporan'
                                 : 'Seluruh dokumen') }}
                     </p>
 
-                    <p class="text-slate-500 whitespace-pre-wrap break-words"><strong class="text-slate-700">Alasan:</strong> {{ $req->reason }}</p>
+                    <p class="text-slate-500 whitespace-pre-wrap break-words"><strong>Alasan:</strong> {{ $req->reason }}</p>
                 </div>
 
-                <div class="pt-3 border-t border-slate-100 flex gap-2">
-                    <button
-                        type="button"
-                        data-decision="approved"
-                        data-url="{{ route('lecturer.requests.process', $req->id) }}"
-                        data-name="{{ $req->user?->name }}"
-                        class="flex-1 bg-sage-600 hover:bg-sage-700 text-white font-bold py-2.5 rounded-xl text-xs"
-                    >
-                        Setujui
-                    </button>
-
-                    <button
-                        type="button"
-                        data-decision="rejected"
-                        data-url="{{ route('lecturer.requests.process', $req->id) }}"
-                        data-name="{{ $req->user?->name }}"
-                        class="px-5 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold rounded-xl text-xs"
-                    >
-                        Tolak
-                    </button>
+                <div class="flex gap-2 pt-3 border-t">
+                    @foreach([
+                        'approved' => 'Setujui',
+                        'rejected' => 'Tolak',
+                    ] as $value => $label)
+                        <button
+                            type="button"
+                            data-decision="{{ $value }}"
+                            data-id="{{ $req->id }}"
+                            data-name="{{ $req->user?->name }}"
+                            data-url="{{ route('lecturer.requests.process', $req->id) }}"
+                            @class([
+                                'flex-1 rounded-xl py-2.5 text-xs font-bold',
+                                'bg-sage-600 text-white' =>
+                                    $value === 'approved',
+                                'bg-rose-50 text-rose-700' =>
+                                    $value === 'rejected',
+                            ])
+                        >
+                            {{ $label }}
+                        </button>
+                    @endforeach
                 </div>
             </article>
         @empty
             <div
-                class="md:col-span-2 bg-white border border-slate-200 rounded-2xl p-12 text-center"
+                class="md:col-span-2 bg-white border rounded-2xl p-10 text-center"
             >
-                <i
-                    data-lucide="check-circle"
-                    class="w-10 h-10 text-sage-500 mx-auto mb-3"
-                ></i>
-
                 <h3 class="font-bold text-slate-700">
-                    Semua permohonan sudah ditinjau
+                    Tidak ada permohonan menunggu
                 </h3>
 
-                <p class="text-xs text-slate-500 mt-2">
-                    Permohonan baru akan muncul di sini.
+                <p class="text-xs text-slate-400 mt-2">
                     Keputusan sebelumnya tercatat di Log Aktivitas.
                 </p>
             </div>
@@ -136,11 +125,12 @@
         @csrf
 
         <input type="hidden" name="status" id="decision-status">
+        <input type="hidden" name="_request_id" id="decision-id">
 
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex justify-between items-center gap-3">
             <h2
                 id="decision-heading"
-                class="text-lg font-bold text-slate-800"
+                class="font-bold text-lg text-slate-800"
             ></h2>
 
             <button
@@ -158,92 +148,69 @@
             class="text-sm text-slate-500 break-words"
         ></p>
 
-        <div id="approval-fields" class="space-y-3 hidden">
+        <div id="approval-fields" class="hidden space-y-3">
             <p class="text-xs text-slate-500">
-                Tentukan kapan izin berakhir
+                Izin berakhir pukul <strong>23:59:59</strong>
                 ({{ config('app.timezone') }}).
             </p>
 
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-xs font-semibold text-slate-600">
-                    Masa Berlaku Akses
-                </span>
-
-                <div class="flex flex-wrap gap-1.5">
-                    @foreach([
-                        7 => '1 Mgg',
-                        30 => '1 Bln',
-                        90 => '3 Bln',
-                        180 => '6 Bln',
-                    ] as $days => $label)
-                        <button
-                            type="button"
-                            data-days="{{ $days }}"
-                            class="px-2 py-1 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md transition"
-                        >
-                            {{ $label }}
-                        </button>
-                    @endforeach
-                </div>
+            <div class="flex gap-2 flex-wrap">
+                @foreach([
+                    7 => '1 Mgg',
+                    30 => '1 Bln',
+                    90 => '3 Bln',
+                    180 => '6 Bln',
+                ] as $days => $label)
+                    <button
+                        type="button"
+                        data-days="{{ $days }}"
+                        class="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold text-slate-600"
+                    >
+                        {{ $label }}
+                    </button>
+                @endforeach
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
-                <label class="text-xs font-bold text-slate-600">
-                    Tanggal berakhir
+            <label class="block text-xs font-semibold text-slate-600">
+                Tanggal berakhir
 
-                    <input
-                        type="date"
-                        name="expired_date"
-                        id="decision-date"
-                        class="block mt-2 border rounded-xl p-3 w-full text-sm"
-                    >
-                </label>
-
-                <label class="text-xs font-bold text-slate-600">
-                    Jam berakhir
-
-                    <input
-                        type="time"
-                        name="expired_time"
-                        id="decision-time"
-                        class="block mt-2 border rounded-xl p-3 w-full text-sm"
-                    >
-                </label>
-            </div>
+                <input
+                    type="date"
+                    name="expired_date"
+                    id="decision-date"
+                    min="{{ now()->format('Y-m-d') }}"
+                    class="block mt-2 border rounded-xl p-3 w-full text-sm"
+                >
+            </label>
         </div>
 
         <div id="rejection-fields" class="hidden">
-            <label
-                class="block text-xs font-bold text-slate-600"
-                for="decision-reason"
-            >
+            <label class="block text-xs font-semibold text-slate-600">
                 Alasan penolakan
-            </label>
 
-            <textarea
-                name="reject_reason"
-                id="decision-reason"
-                maxlength="1000"
-                rows="4"
-                class="mt-2 border rounded-xl p-3 w-full text-sm"
-                placeholder="Jelaskan alasan penolakan kepada pemohon."
-            ></textarea>
+                <textarea
+                    name="reject_reason"
+                    id="decision-reason"
+                    maxlength="1000"
+                    rows="4"
+                    class="block mt-2 border rounded-xl p-3 w-full text-sm"
+                ></textarea>
+            </label>
         </div>
 
-        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+        <div class="flex justify-end gap-2 pt-3 border-t">
             <button
                 type="button"
                 data-close-dialog
-                class="px-4 py-2.5 text-sm text-slate-500"
+                class="px-4 py-2 text-sm text-slate-500"
             >
                 Batal
             </button>
 
             <button
-                id="decision-submit"
-                class="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-sage-600"
+                class="px-5 py-2.5 bg-sage-600 text-white rounded-xl text-sm font-bold"
             >
-                Simpan keputusan
+                Simpan Keputusan
             </button>
         </div>
     </form>
@@ -254,19 +221,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const dialog = document.getElementById('access-dialog');
     const form = document.getElementById('access-decision-form');
     const date = document.getElementById('decision-date');
-    const time = document.getElementById('decision-time');
     const reason = document.getElementById('decision-reason');
 
     const serverNow = @json(now()->toIso8601String());
-    const loadedAt = Date.now();
     const timezone = @json(config('app.timezone'));
+    const loadedAt = Date.now();
+
+    const oldId = @json((string) old('_request_id', ''));
+    const oldStatus = @json(old('status', ''));
+    const oldDate = @json(old('expired_date', ''));
+    const oldReason = @json(old('reject_reason', ''));
 
     function preset(days) {
-        const target = new Date(
-            new Date(serverNow).getTime()
-            + Date.now()
-            - loadedAt
-            + days * 86400000
+        const current = new Date(
+            new Date(serverNow).getTime() + Date.now() - loadedAt
         );
 
         const parts = new Intl.DateTimeFormat('en-GB', {
@@ -274,52 +242,67 @@ document.addEventListener('DOMContentLoaded', () => {
             year: 'numeric',
             month: '2-digit',
             day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-            hourCycle: 'h23',
-        }).formatToParts(target);
+        }).formatToParts(current);
 
         const values = Object.fromEntries(
             parts.map(part => [part.type, part.value])
         );
 
-        date.value = `${values.year}-${values.month}-${values.day}`;
-        time.value = `${values.hour}:${values.minute}`;
+        const target = new Date(Date.UTC(
+            Number(values.year),
+            Number(values.month) - 1,
+            Number(values.day) + days
+        ));
+
+        date.value = target.toISOString().slice(0, 10);
     }
 
-    document.querySelectorAll('[data-decision]').forEach(button => {
-        button.addEventListener('click', () => {
-            form.reset();
-            form.action = button.dataset.url;
+    function openDecision(button, restore = false) {
+        form.reset();
+        form.action = button.dataset.url;
 
-            const approved = button.dataset.decision === 'approved';
+        const approved = button.dataset.decision === 'approved';
 
-            document.getElementById('decision-status').value =
-                button.dataset.decision;
+        document.getElementById('decision-id').value =
+            button.dataset.id;
 
-            document.getElementById('decision-heading').textContent =
-                approved ? 'Setujui permohonan' : 'Tolak permohonan';
+        document.getElementById('decision-status').value =
+            button.dataset.decision;
 
-            document.getElementById('decision-member').textContent =
-                button.dataset.name;
+        document.getElementById('decision-heading').textContent =
+            approved ? 'Setujui permohonan' : 'Tolak permohonan';
 
-            document.getElementById('approval-fields')
-                .classList.toggle('hidden', !approved);
+        document.getElementById('decision-member').textContent =
+            button.dataset.name;
 
-            document.getElementById('rejection-fields')
-                .classList.toggle('hidden', approved);
+        document.getElementById('approval-fields')
+            .classList.toggle('hidden', !approved);
 
-            [date, time].forEach(input => {
-                input.disabled = !approved;
-                input.required = approved;
-            });
+        document.getElementById('rejection-fields')
+            .classList.toggle('hidden', approved);
 
-            reason.disabled = approved;
-            reason.required = !approved;
+        date.disabled = !approved;
+        date.required = approved;
 
-            preset(3);
-            dialog.showModal();
-        });
+        reason.disabled = approved;
+        reason.required = !approved;
+
+        preset(3);
+
+        if (restore) {
+            if (oldDate) date.value = oldDate;
+            reason.value = oldReason;
+        }
+
+        dialog.showModal();
+    }
+
+    const buttons = [
+        ...document.querySelectorAll('[data-decision]')
+    ];
+
+    buttons.forEach(button => {
+        button.addEventListener('click', () => openDecision(button));
     });
 
     document.querySelectorAll('[data-days]').forEach(button => {
@@ -331,6 +314,30 @@ document.addEventListener('DOMContentLoaded', () => {
     dialog.querySelectorAll('[data-close-dialog]').forEach(button => {
         button.addEventListener('click', () => dialog.close());
     });
+
+    dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return;
+
+        const box = dialog.getBoundingClientRect();
+
+        if (
+            event.clientX < box.left
+            || event.clientX > box.right
+            || event.clientY < box.top
+            || event.clientY > box.bottom
+        ) {
+            dialog.close();
+        }
+    });
+
+    const previous = buttons.find(button =>
+        button.dataset.id === oldId
+        && button.dataset.decision === oldStatus
+    );
+
+    if (previous && @json($errors->any())) {
+        openDecision(previous, true);
+    }
 });
 </script>
 @endsection

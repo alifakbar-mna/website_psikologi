@@ -21,18 +21,15 @@ class DocumentController extends Controller
             'category_id' => [
                 'required',
                 Rule::exists('categories', 'id')
-                    ->where('is_hidden', false),
+                    ->where('is_hidden', false)
+                    ->whereNull('deleted_at'),
             ],
 
             'tahun' => 'required|integer|between:1901,'.date('Y'),
-
             'dosen_pembimbing' => 'required|string|max:255',
-
             'angkatan_pembuat' => 'nullable|integer|between:1901,'.date('Y'),
-
             'case_type' => 'required|in:Individu,Kelompok',
-
-            'description' => 'nullable|string|max:20000',
+            'description' => 'nullable|string|max:16000',
 
             'pdf_file' => [
                 $fileRequired ? 'required' : 'nullable',
@@ -61,27 +58,28 @@ class DocumentController extends Controller
 
     public function create()
     {
-        abort_unless(
-            auth()->user()->hasUploadPermission(),
-            403,
-            'Ajukan izin upload terlebih dahulu.'
-        );
+        if (! auth()->user()->hasUploadPermission()) {
+            return redirect()->route('home')->with(
+                'error',
+                'Anda tidak memiliki izin upload aktif. '
+                    .'Ajukan izin melalui Permohonan Akses.'
+            );
+        }
 
         $categories = Category::where('is_hidden', false)->get();
 
-        return view(
-            'lecturer-upload',
-            compact('categories')
-        );
+        return view('lecturer-upload', compact('categories'));
     }
 
     public function storeUpload(Request $request)
     {
-        abort_unless(
-            $request->user()->hasUploadPermission(),
-            403,
-            'Izin upload tidak aktif.'
-        );
+        if (! $request->user()->hasUploadPermission()) {
+            return redirect()->route('home')->with(
+                'error',
+                'Izin upload tidak aktif atau telah berakhir. '
+                    .'Tidak ada laporan yang disimpan.'
+            );
+        }
 
         $rules = [
             'reports' => 'required|array|min:1|max:10',
@@ -92,7 +90,6 @@ class DocumentController extends Controller
         }
 
         $data = $request->validate($rules);
-
         $storedPaths = [];
 
         try {
@@ -102,34 +99,27 @@ class DocumentController extends Controller
                 &$storedPaths
             ) {
                 foreach ($data['reports'] as $index => $report) {
-                    $path = $request
-                        ->file("reports.$index.pdf_file")
+                    $path = $request->file("reports.$index.pdf_file")
                         ->store('reports', 'local');
 
                     if (! $path) {
-                        throw new \RuntimeException(
-                            'File gagal disimpan.'
-                        );
+                        throw new \RuntimeException('File gagal disimpan.');
                     }
 
                     $storedPaths[] = $path;
-
                     unset($report['pdf_file']);
 
-                    $directUpload = $request
-                        ->user()
+                    $directUpload = $request->user()
                         ->permits('upload_direct');
 
-                    $document = Document::create(
-                        $report + [
-                            'pdf_path' => $path,
-                            'uploaded_by' => $request->user()->id,
-                            'status' => 'open',
-                            'review_status' => $directUpload
-                                ? 'approved'
-                                : 'pending',
-                        ]
-                    );
+                    $document = Document::create($report + [
+                        'pdf_path' => $path,
+                        'uploaded_by' => $request->user()->id,
+                        'status' => 'open',
+                        'review_status' => $directUpload
+                            ? 'approved'
+                            : 'pending',
+                    ]);
 
                     ActivityLog::record(
                         'UPLOAD',
@@ -145,32 +135,22 @@ class DocumentController extends Controller
 
             report($exception);
 
-            return back()
-                ->withInput()
-                ->withErrors([
-                    'reports' => 'Upload gagal; tidak ada laporan '
-                        .'dalam batch ini yang disimpan. '
-                        .'Silakan pilih file dan coba lagi.',
-                ]);
+            return back()->withInput()->withErrors([
+                'reports' => 'Upload gagal; tidak ada laporan dalam batch '
+                    .'ini yang disimpan. Silakan pilih file dan coba lagi.',
+            ]);
         }
 
-        return redirect()
-            ->route('reports.mine')
-            ->with(
-                'success',
-                count($data['reports'])
-                    .' laporan berhasil diunggah.'
-            );
+        return redirect()->route('reports.mine')->with(
+            'success',
+            count($data['reports']).' laporan berhasil diunggah.'
+        );
     }
 
     public function index(Request $request)
     {
         $query = Document::published()
-            ->with([
-                'category',
-                'uploader',
-                'likes',
-            ]);
+            ->with(['category', 'uploader', 'likes']);
 
         $filters = [
             'search' => 'title',
@@ -190,10 +170,7 @@ class DocumentController extends Controller
         }
 
         if ($request->filled('category_id')) {
-            $query->where(
-                'category_id',
-                $request->category_id
-            );
+            $query->where('category_id', $request->category_id);
         }
 
         if (
@@ -203,21 +180,18 @@ class DocumentController extends Controller
                 true
             )
         ) {
-            $query->where(
-                'case_type',
-                $request->case_type
-            );
+            $query->where('case_type', $request->case_type);
         }
 
-        $documents = $query
-            ->latest()
+        $documents = $query->latest()
             ->paginate(12)
             ->withQueryString();
 
-        $categories = Category::where(
-            'is_hidden',
-            false
-        )->get();
+        $categories = Category::where('is_hidden', false)->get();
+
+        if ($request->ajax()) {
+            return view('cms.catalog-results', compact('documents'));
+        }
 
         return view(
             'student-catalog',
@@ -236,9 +210,7 @@ class DocumentController extends Controller
 
         abort_unless(
             $document->isPublished()
-                && auth()->user()->hasAccessToDocument(
-                    $document->id
-                ),
+                && auth()->user()->hasAccessToDocument($document->id),
             403,
             'Laporan tidak tersedia atau izin baca tidak aktif.'
         );
@@ -249,27 +221,15 @@ class DocumentController extends Controller
             $document->id
         );
 
-        return view(
-            'student-document-detail',
-            compact('document')
-        );
+        return view('student-document-detail', compact('document'));
     }
 
     public function stream($filename)
     {
-        abort_unless(
-            basename($filename) === $filename,
-            404
-        );
+        abort_unless(basename($filename) === $filename, 404);
 
-        $document = Document::where(
-            'pdf_path',
-            'pdf/'.$filename
-        )
-            ->orWhere(
-                'pdf_path',
-                'reports/'.$filename
-            )
+        $document = Document::where('pdf_path', 'pdf/'.$filename)
+            ->orWhere('pdf_path', 'reports/'.$filename)
             ->firstOrFail();
 
         $user = auth()->user();
@@ -277,29 +237,16 @@ class DocumentController extends Controller
         $canReview = $user->permits('review_uploads')
             || $user->permits('manage_documents');
 
-        $isOwner = $document->uploaded_by === $user->id
-            && $user->permits('upload');
-
         $canReadPublished = $document->isPublished()
             && $user->hasAccessToDocument($document->id);
 
-        abort_unless(
-            $canReview || $isOwner || $canReadPublished,
-            403
-        );
+        abort_unless($canReview || $canReadPublished, 403);
 
-        $path = str_starts_with(
-            $document->pdf_path,
-            'reports/'
-        )
+        $path = str_starts_with($document->pdf_path, 'reports/')
             ? Storage::disk('local')->path($document->pdf_path)
             : resource_path($document->pdf_path);
 
-        abort_unless(
-            is_file($path),
-            404,
-            'File PDF tidak ditemukan.'
-        );
+        abort_unless(is_file($path), 404, 'File PDF tidak ditemukan.');
 
         return response()->file($path, [
             'Content-Type' => 'application/pdf',
@@ -322,17 +269,24 @@ class DocumentController extends Controller
         $canReview = $user->permits('review_uploads')
             || $user->permits('manage_documents');
 
-        $isOwner = $document->uploaded_by === $user->id
-            && $user->permits('upload');
+        if (! $canReview) {
+            if (
+                $document->isPublished()
+                && $user->hasAccessToDocument($document->id)
+            ) {
+                return redirect()->route(
+                    'student.document.show',
+                    $document->id
+                );
+            }
 
-        abort_unless(
-            $canReview || $isOwner,
-            403
-        );
+            return redirect()->route('home')->with(
+                'error',
+                'Kepemilikan laporan tidak memberikan izin baca. '
+                    .'Ajukan akses baca terlebih dahulu.'
+            );
+        }
 
-        return view(
-            'student-document-detail',
-            compact('document')
-        );
+        return view('student-document-detail', compact('document'));
     }
 }

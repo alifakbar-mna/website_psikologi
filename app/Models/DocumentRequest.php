@@ -4,10 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class DocumentRequest extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'user_id',
@@ -21,6 +22,9 @@ class DocumentRequest extends Model
     ];
 
     protected $casts = [
+        'user_id' => 'integer',
+        'document_id' => 'integer',
+        'action_by' => 'integer',
         'expired_at' => 'datetime',
     ];
 
@@ -29,14 +33,18 @@ class DocumentRequest extends Model
         return $query
             ->where('status', 'approved')
             ->where(function ($permissionQuery) {
-                $permissionQuery->whereNull('expired_at')
+                $permissionQuery
+                    ->whereNull('expired_at')
                     ->orWhere('expired_at', '>', now());
             });
     }
 
     public function user()
     {
-        return $this->belongsTo(User::class, 'user_id');
+        return $this->belongsTo(
+            User::class,
+            'user_id'
+        )->withTrashed();
     }
 
     public function document()
@@ -46,6 +54,9 @@ class DocumentRequest extends Model
 
     public function handler()
     {
-        return $this->belongsTo(User::class, 'action_by');
+        return $this->belongsTo(
+            User::class,
+            'action_by'
+        )->withTrashed();
     }
 }

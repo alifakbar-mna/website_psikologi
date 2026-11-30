@@ -6,9 +6,12 @@ use App\Models\ActivityLog;
 use App\Models\Document;
 use App\Models\DocumentRequest;
 use App\Models\TemporaryPermission;
-use Carbon\Carbon;
+use App\Models\User;
+use App\Support\AccessGrant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class DocumentRequestController extends Controller
 {
@@ -21,38 +24,56 @@ class DocumentRequestController extends Controller
                 ->get(),
 
             'documents' => Document::published()
-                ->latest()
+                ->orderBy('title')
                 ->get(),
         ]);
     }
 
-    public function store(Request $r)
+    public function store(Request $request)
     {
-        $data = $r->validate([
-            'request_type' => 'required|in:baca_sistem,baca_dokumen,upload',
+        $data = $request->validate([
+            'request_type' =>
+                'required|in:baca_sistem,baca_dokumen,upload',
+
             'reason' => 'required|string|max:500',
+
             'document_id' => [
-                'nullable',
-                'required_if:request_type,baca_dokumen',
+                'exclude_unless:request_type,baca_dokumen',
+                'required',
                 'integer',
-                'exists:documents,id',
+                Rule::exists('documents', 'id')
+                    ->whereNull('deleted_at'),
             ],
         ]);
 
+        $read = $data['request_type'] !== 'upload';
+
+        AccessGrant::assertRecipient(
+            $request->user(),
+            $read,
+            ! $read
+        );
+
         if ($data['request_type'] === 'baca_dokumen') {
-            abort_unless(
-                Document::findOrFail($data['document_id'])->isPublished(),
-                422,
-                'Laporan tidak tersedia.'
+            $document = Document::findOrFail(
+                $data['document_id']
             );
+
+            if (! $document->isPublished()) {
+                throw ValidationException::withMessages([
+                    'document_id' => 'Dokumen tidak tersedia.',
+                ]);
+            }
         } else {
             $data['document_id'] = null;
         }
 
-        DocumentRequest::create($data + [
-            'user_id' => $r->user()->id,
-            'status' => 'pending',
-        ]);
+        DB::transaction(
+            fn () => DocumentRequest::create($data + [
+                'user_id' => $request->user()->id,
+                'status' => 'pending',
+            ])
+        );
 
         return back()->with(
             'success',
@@ -63,104 +84,160 @@ class DocumentRequestController extends Controller
     public function lecturerIndex()
     {
         return view('lecturer-requests', [
-            'pendingRequests' => DocumentRequest::with(['user', 'document'])
+            'pendingRequests' => DocumentRequest::with([
+                'user',
+                'document',
+            ])
                 ->where('status', 'pending')
                 ->latest()
                 ->get(),
         ]);
     }
 
-    public function process(Request $r, $id)
+    public function process(Request $request, $id)
     {
-        $data = $r->validate([
+        $data = $request->validate([
             'status' => 'required|in:approved,rejected',
-            'reject_reason' => [
-                'nullable',
-                'required_if:status,rejected',
-                'string',
-                'max:1000',
-            ],
-            'expired_date' => [
-                'nullable',
-                'required_if:status,approved',
-                'date_format:Y-m-d',
-            ],
-            'expired_time' => [
-                'nullable',
-                'required_if:status,approved',
-                'date_format:H:i',
-            ],
+
+            'reject_reason' =>
+                'exclude_unless:status,rejected'
+                .'|required|string|max:1000',
+
+            'expired_date' =>
+                'exclude_unless:status,approved'
+                .'|required|date_format:Y-m-d',
         ]);
 
-        $expires = null;
+        $expires = $data['status'] === 'approved'
+            ? AccessGrant::expiresOn($data['expired_date'])
+            : null;
 
-        if ($data['status'] === 'approved') {
-            $expires = Carbon::createFromFormat(
-                'Y-m-d H:i',
-                $data['expired_date'].' '.$data['expired_time'],
-                config('app.timezone')
-            );
-
-            if ($expires->isPast()) {
-                return back()->withErrors([
-                    'expired_date' => 'Waktu berakhir harus setelah sekarang.',
-                ]);
-            }
-        }
-
-        DB::transaction(function () use ($id, $r, $data, $expires) {
-            $req = DocumentRequest::lockForUpdate()->findOrFail($id);
+        DB::transaction(function () use (
+            $request,
+            $id,
+            $data,
+            $expires
+        ) {
+            $record = DocumentRequest::lockForUpdate()
+                ->findOrFail($id);
 
             abort_unless(
-                $req->status === 'pending',
+                $record->status === 'pending',
                 409,
                 'Permohonan sudah diproses.'
             );
 
             abort_unless(
                 in_array(
-                    $req->request_type,
+                    $record->request_type,
                     ['baca_sistem', 'baca_dokumen', 'upload'],
                     true
                 ),
-                422
+                422,
+                'Jenis permohonan tidak didukung.'
             );
 
-            if ($req->document_id && $data['status'] === 'approved') {
-                abort_unless($req->document?->isPublished(), 422);
-            }
-
-            $req->update([
-                'status' => $data['status'],
-                'reject_reason' => $data['status'] === 'rejected'
-                    ? $data['reject_reason']
-                    : null,
-                'expired_at' => $expires,
-                'action_by' => $r->user()->id,
-            ]);
+            $read = $record->request_type !== 'upload';
 
             if ($data['status'] === 'approved') {
-                TemporaryPermission::create([
-                    'user_id' => $req->user_id,
-                    'document_id' => $req->document_id,
-                    'can_read' => in_array(
-                        $req->request_type,
-                        ['baca_sistem', 'baca_dokumen'],
-                        true
-                    ),
-                    'can_upload' => $req->request_type === 'upload',
+                $recipient = User::lockForUpdate()
+                    ->find($record->user_id);
+
+                if (! $recipient) {
+                    throw ValidationException::withMessages([
+                        'access' =>
+                            'Akun pemohon tidak aktif '
+                            .'atau telah diarsipkan.',
+                    ]);
+                }
+
+                AccessGrant::assertRecipient(
+                    $recipient,
+                    $read,
+                    ! $read
+                );
+
+                if (
+                    $record->request_type === 'baca_dokumen'
+                    && (
+                        ! $record->document_id
+                        || ! $record->document?->isPublished()
+                    )
+                ) {
+                    throw ValidationException::withMessages([
+                        'document_id' =>
+                            'Dokumen sudah tidak tersedia.',
+                    ]);
+                }
+
+                $grant = new TemporaryPermission([
+                    'user_id' => $recipient->id,
+
+                    'document_id' =>
+                        $record->request_type === 'baca_dokumen'
+                            ? $record->document_id
+                            : null,
+
+                    'can_read' => $read,
+                    'can_upload' => ! $read,
                     'expired_at' => $expires,
-                    'granted_by' => $r->user()->id,
+                    'granted_by' => $request->user()->id,
+                    'source_type' => 'request',
+                    'document_request_id' => $record->id,
                 ]);
+
+                $grant->sendNotification = false;
+                $grant->save();
+
+                if ($record->request_type === 'baca_dokumen') {
+                    $stamp = now();
+
+                    DB::table('bookmarks')->upsert(
+                        [[
+                            'user_id' => $recipient->id,
+                            'document_id' => $record->document_id,
+                            'created_at' => $stamp,
+                            'updated_at' => $stamp,
+                            'deleted_at' => null,
+                            'deleted_batch_id' => null,
+                        ]],
+                        ['user_id', 'document_id'],
+                        [
+                            'updated_at',
+                            'deleted_at',
+                            'deleted_batch_id',
+                        ]
+                    );
+                }
             }
+
+            $record->update([
+                'status' => $data['status'],
+
+                'reject_reason' =>
+                    $data['status'] === 'rejected'
+                        ? $data['reject_reason']
+                        : null,
+
+                'expired_at' => $expires,
+                'action_by' => $request->user()->id,
+            ]);
 
             ActivityLog::record(
                 'PROCESS_ACCESS',
-                'Permohonan '.$data['status'],
-                $req->document_id
+                'Permohonan #'.$record->id
+                    .' '.$data['status'],
+                $record->document_id
             );
-        });
+        }, 3);
 
-        return back()->with('success', 'Permohonan berhasil diproses.');
+        return back()->with(
+            'success',
+            $expires
+                ? 'Permohonan disetujui sampai '
+                    .$expires->format('d M Y H:i:s')
+                    .' ('.config('app.timezone').').'
+                : 'Permohonan ditolak.'
+        );
     }
 }

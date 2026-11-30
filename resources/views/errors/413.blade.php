@@ -2,7 +2,11 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1"
+    >
 
     <title>Upload terlalu besar — Case Management System</title>
 
@@ -15,7 +19,7 @@
             margin: 0;
             min-height: 100vh;
             display: grid;
-            place-items: center;
+            place-items: start center;
             padding: 24px;
             background: #f6f8f5;
             color: #334155;
@@ -60,6 +64,7 @@
         }
     </style>
 </head>
+
 <body>
     <main>
         <div class="code">413 · Upload terlalu besar</div>

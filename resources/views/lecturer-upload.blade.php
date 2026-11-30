@@ -5,36 +5,30 @@
     $uploadLimits = \App\Support\UploadLimits::current();
 @endphp
 
-<div class="max-w-4xl mx-auto space-y-6">
-    <div class="flex items-start gap-3">
-        <div class="p-3 bg-sage-100 text-sage-700 rounded-2xl">
-            <i data-lucide="files" class="w-6 h-6"></i>
-        </div>
+<div class="max-w-4xl mx-auto space-y-5">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800">
+            Upload Laporan Kasus
+        </h1>
 
-        <div>
-            <h1 class="text-2xl font-bold text-slate-800">
-                Upload Laporan Kasus
-            </h1>
+        <p class="text-xs text-slate-500 mt-2">
+            Tambahkan laporan sekaligus.
+            Isian disalin dari laporan terakhir;
+            judul dan PDF diisi kembali.
+        </p>
 
-            <p class="text-xs text-slate-500 mt-2">
-                Tambahkan beberapa laporan sekaligus.
-                Isian disalin dari laporan terakhir;
-                judul dan PDF diisi kembali.
+        @unless(auth()->user()->permits('upload_direct'))
+            <p class="text-xs text-sage-700 mt-2">
+                Laporan diperiksa admin sebelum tampil di katalog.
             </p>
-
-            @unless(auth()->user()->permits('upload_direct'))
-                <p class="text-xs text-sage-700 mt-2">
-                    Laporan akan diperiksa admin sebelum tampil di katalog.
-                </p>
-            @endunless
-        </div>
+        @endunless
     </div>
 
     <div
         class="bg-sage-50 border border-sage-200 rounded-2xl p-4 text-xs text-sage-800 space-y-2"
     >
         <p>
-            Maksimal {{ $uploadLimits['maxFiles'] }} laporan per pengiriman.
+            Maksimal {{ $uploadLimits['maxFiles'] }} laporan.
             Batas PDF aktif:
             {{ round($uploadLimits['fileBytes'] / 1048576, 2) }}
             MB per file.
@@ -42,9 +36,9 @@
 
         @if($uploadLimits['postBytes'] > 0)
             <p>
-                Batas total data server:
+                Batas total server:
                 {{ round($uploadLimits['postBytes'] / 1048576, 2) }} MB,
-                termasuk seluruh file dan isian formulir.
+                termasuk file dan isian.
             </p>
         @endif
 
@@ -105,12 +99,14 @@
         <button
             type="submit"
             id="batch-submit"
-            class="w-full bg-sage-600 hover:bg-sage-700 text-white rounded-xl p-4 text-sm font-bold disabled:opacity-50"
+            class="w-full bg-sage-600 text-white rounded-xl p-4 text-sm font-bold disabled:opacity-50"
         >
             Kirim Semua Laporan
         </button>
     </form>
 </div>
+
+@include('cms.report-ui')
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
@@ -174,8 +170,6 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // Cadangan untuk boundary multipart, nama file,
-        // dan header setiap isian.
         let estimated = total + 65536;
         const encoder = new TextEncoder();
 
@@ -220,11 +214,10 @@ document.addEventListener('DOMContentLoaded', () => {
             block.querySelector('.report-number').textContent =
                 'Laporan ' + (index + 1);
 
-            block.querySelector('.remove-report')
-                .classList.toggle(
-                    'hidden',
-                    reports.children.length === 1
-                );
+            block.querySelector('.remove-report').classList.toggle(
+                'hidden',
+                reports.children.length === 1
+            );
 
             block.querySelectorAll('[data-field]').forEach(input => {
                 input.name =
@@ -235,6 +228,8 @@ document.addEventListener('DOMContentLoaded', () => {
         add.disabled =
             reports.children.length >= limits.maxFiles
             || !limits.enabled;
+
+        window.cmsReportUI?.syncFields(form);
 
         checkUpload();
     }
@@ -288,9 +283,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sending || !checkUpload()) {
             event.preventDefault();
 
-            if (!sending) {
-                errors.focus();
-            }
+            if (!sending) errors.focus();
 
             return;
         }
