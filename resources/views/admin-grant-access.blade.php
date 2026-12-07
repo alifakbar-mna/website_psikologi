@@ -1,172 +1,266 @@
-@extends('layouts.app', ['title' => 'Beri Akses Sementara - Admin'])
+@extends('layouts.app', ['title' => 'Berikan Akses Sementara'])
 
 @section('content')
-<div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+@php
+    $target = old('target_type', 'single');
+    $duration = old('duration_type', 'default');
+    $read = old('_grant_form')
+        ? (bool) old('can_read', false)
+        : true;
+@endphp
 
-    <!-- Header & Title -->
-    <div class="flex items-center justify-between">
-        <div>
-            <h1 class="text-2xl font-bold text-slate-800 tracking-tight">Atur & Beri Akses Sementara</h1>
-            <p class="text-xs text-slate-500 mt-1">Kelola izin baca, download, atau upload dengan durasi auto-expired.</p>
-        </div>
-        <a href="{{ route('admin.dashboard') }}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-sage-700 transition">
-            <i data-lucide="arrow-left" class="w-4 h-4"></i>
-            <span>Kembali ke Dashboard</span>
-        </a>
+<div class="max-w-4xl mx-auto space-y-5">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800">
+            Berikan Akses Sementara
+        </h1>
+
+        <p class="text-xs text-slate-500 mt-2">
+            Izin berlaku sampai 23:59:59 pada tanggal berakhir,
+            menggunakan zona {{ config('app.timezone') }}.
+        </p>
     </div>
 
-    <!-- Alert Success / Error Flash Message -->
-    @if (session('success'))
-        <div class="bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs p-4 rounded-xl flex items-center gap-2">
-            <i data-lucide="check-circle" class="w-4 h-4 flex-shrink-0"></i>
-            <span>{{ session('success') }}</span>
-        </div>
-    @endif
-
-    <!-- Main Grant Access Form -->
-    <form action="{{ route('access.grant.store') }}" method="POST" class="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-sm space-y-6">
+    <form
+        method="POST"
+        action="{{ route('access.grant.store') }}"
+        id="grant-access-form"
+        class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 space-y-5"
+    >
         @csrf
+        <input type="hidden" name="_grant_form" value="1">
 
-        <!-- 1. Target Penerima Akses -->
-        <div class="space-y-3">
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">1. Target Penerima Akses</label>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label class="border border-slate-200 rounded-xl p-3.5 flex items-start gap-3 cursor-pointer hover:border-sage-500 transition">
-                    <input type="radio" name="target_type" value="single" class="mt-0.5 text-sage-600 focus:ring-sage-500" checked onclick="toggleTargetInput('single')">
-                    <div>
-                        <span class="block text-xs font-semibold text-slate-800">1 Mahasiswa Spesifik</span>
-                        <span class="block text-[11px] text-slate-400 mt-0.5">Input via Email/NIM</span>
-                    </div>
-                </label>
+        <section class="space-y-3">
+            <h2 class="text-sm font-bold text-slate-700">
+                1. Penerima akses
+            </h2>
 
-                <label class="border border-slate-200 rounded-xl p-3.5 flex items-start gap-3 cursor-pointer hover:border-sage-500 transition">
-                    <input type="radio" name="target_type" value="angkatan" class="mt-0.5 text-sage-600 focus:ring-sage-500" onclick="toggleTargetInput('angkatan')">
-                    <div>
-                        <span class="block text-xs font-semibold text-slate-800">Per Angkatan</span>
-                        <span class="block text-[11px] text-slate-400 mt-0.5">Pilih tahun angkatan</span>
-                    </div>
-                </label>
-
-                <label class="border border-slate-200 rounded-xl p-3.5 flex items-start gap-3 cursor-pointer hover:border-sage-500 transition">
-                    <input type="radio" name="target_type" value="all" class="mt-0.5 text-sage-600 focus:ring-sage-500" onclick="toggleTargetInput('all')">
-                    <div>
-                        <span class="block text-xs font-semibold text-slate-800">Semua Mahasiswa</span>
-                        <span class="block text-[11px] text-slate-400 mt-0.5">Seluruh akun aktif</span>
-                    </div>
-                </label>
-            </div>
-
-            <!-- Dynamic Target Form Input -->
-            <div id="target-single-box" class="pt-2">
-                <label class="block text-xs font-medium text-slate-600 mb-1">Email Mahasiswa</label>
-                <input type="email" name="user_email" placeholder="mahasiswa@student.ciputra.ac.id" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 focus:outline-none focus:border-sage-600">
-            </div>
-
-            <div id="target-angkatan-box" class="pt-2 hidden">
-                <label class="block text-xs font-medium text-slate-600 mb-1">Pilih Angkatan</label>
-                <select name="target_angkatan" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 focus:outline-none focus:border-sage-600">
-                    <option value="2026">Angkatan 2026</option>
-                    <option value="2025">Angkatan 2025</option>
-                    <option value="2024">Angkatan 2024</option>
-                    <option value="2023">Angkatan 2023</option>
-                </select>
-            </div>
-        </div>
-
-        <hr class="border-slate-100">
-
-        <!-- 2. Objek Dokumen Spesifik (Optional) -->
-        <div class="space-y-2">
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">2. Dokumen Target (Opsional)</label>
-            <select name="document_id" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 focus:outline-none focus:border-sage-600">
-                <option value="">Akses Global (Semua Dokumen / Izin Login Umum)</option>
-                @foreach($documents as $doc)
-                    <option value="{{ $doc->id }}">{{ $doc->title }} ({{ $doc->tahun }})</option>
+            <div class="grid sm:grid-cols-3 gap-3">
+                @foreach([
+                    'single' => 'Satu akun',
+                    'angkatan' => 'Per angkatan mahasiswa',
+                    'all' => 'Semua mahasiswa',
+                ] as $value => $label)
+                    <label
+                        class="flex gap-2 items-center border rounded-xl p-3 text-xs font-semibold"
+                    >
+                        <input
+                            type="radio"
+                            name="target_type"
+                            value="{{ $value }}"
+                            @checked($target === $value)
+                        >
+                        {{ $label }}
+                    </label>
                 @endforeach
-            </select>
-            <p class="text-[11px] text-slate-400">Pilih dokumen tertentu jika ingin membatasi izin hanya untuk 1 file PDF tersebut.</p>
-        </div>
-
-        <hr class="border-slate-100">
-
-        <!-- 3. Checklist Akses yang Diberikan -->
-        <div class="space-y-3">
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">3. Akses Yang Diberikan</label>
-            <div class="grid grid-cols-3 gap-3">
-                <label class="flex items-center gap-2 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 cursor-pointer">
-                    <input type="checkbox" name="can_read" value="1" class="rounded text-sage-600 focus:ring-sage-500" checked>
-                    <span>Izin Baca (View)</span>
-                </label>
-                <label class="flex items-center gap-2 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 cursor-pointer">
-                    <input type="checkbox" name="can_download" value="1" class="rounded text-sage-600 focus:ring-sage-500">
-                    <span>Izin Download</span>
-                </label>
-                <label class="flex items-center gap-2 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 cursor-pointer">
-                    <input type="checkbox" name="can_upload" value="1" class="rounded text-sage-600 focus:ring-sage-500">
-                    <span>Izin Upload</span>
-                </label>
             </div>
-        </div>
 
-        <hr class="border-slate-100">
+            <div
+                id="target-single-box"
+                @class(['hidden' => $target !== 'single'])
+            >
+                <label class="block text-xs font-semibold text-slate-600">
+                    Email Google
 
-        <!-- 4. Durasi Masa Berlaku Access (Auto Expired) -->
-        <div class="space-y-3">
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">4. Masa Berlaku Akses (Auto-Expired)</label>
-            
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label class="border border-slate-200 rounded-xl p-3.5 flex items-start gap-3 cursor-pointer hover:border-sage-500 transition">
-                    <input type="radio" name="duration_type" value="default" class="mt-0.5 text-sage-600 focus:ring-sage-500" checked onclick="toggleDurationInput('default')">
-                    <div>
-                        <span class="block text-xs font-semibold text-slate-800">Default (3 Hari)</span>
-                        <span class="block text-[11px] text-slate-400 mt-0.5">Otomatis hangus dalam 72 jam</span>
-                    </div>
-                </label>
-
-                <label class="border border-slate-200 rounded-xl p-3.5 flex items-start gap-3 cursor-pointer hover:border-sage-500 transition">
-                    <input type="radio" name="duration_type" value="custom" class="mt-0.5 text-sage-600 focus:ring-sage-500" onclick="toggleDurationInput('custom')">
-                    <div>
-                        <span class="block text-xs font-semibold text-slate-800">Kustom Tanggal & Jam</span>
-                        <span class="block text-[11px] text-slate-400 mt-0.5">Pilih tanggal spesifik</span>
-                    </div>
+                    <input
+                        type="email"
+                        name="user_email"
+                        value="{{ old('user_email') }}"
+                        @required($target === 'single')
+                        @disabled($target !== 'single')
+                        class="block mt-2 w-full border rounded-xl p-3 text-sm"
+                        placeholder="nama@example.com"
+                    >
                 </label>
             </div>
 
-            <!-- Custom DateTime Picker -->
-            <div id="duration-custom-box" class="pt-2 hidden">
-                <label class="block text-xs font-medium text-slate-600 mb-1">Pilih Tanggal & Jam Kadaluarsa</label>
-                <input type="datetime-local" name="expired_at" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 focus:outline-none focus:border-sage-600">
-            </div>
-        </div>
+            <div
+                id="target-angkatan-box"
+                @class(['hidden' => $target !== 'angkatan'])
+            >
+                <label class="block text-xs font-semibold text-slate-600">
+                    Angkatan mahasiswa
 
-        <!-- Submit Button -->
-        <div class="pt-4">
-            <button type="submit" class="w-full bg-sage-600 hover:bg-sage-700 text-white font-bold py-3.5 rounded-xl text-xs flex items-center justify-center gap-2 transition shadow-sm">
-                <i data-lucide="shield-check" class="w-4 h-4"></i>
-                <span>Simpan Akses & Kirim Notifikasi Email</span>
-            </button>
-        </div>
+                    <input
+                        type="number"
+                        name="target_angkatan"
+                        value="{{ old('target_angkatan') }}"
+                        min="1901"
+                        max="{{ date('Y') }}"
+                        @required($target === 'angkatan')
+                        @disabled($target !== 'angkatan')
+                        class="block mt-2 w-full border rounded-xl p-3 text-sm"
+                    >
+                </label>
+            </div>
+        </section>
+
+        <section class="border-t pt-5 space-y-3">
+            <h2 class="text-sm font-bold text-slate-700">
+                2. Jenis akses
+            </h2>
+
+            <div class="grid sm:grid-cols-2 gap-3">
+                <label
+                    class="flex items-center gap-3 bg-slate-50 border rounded-xl p-4 text-sm"
+                >
+                    <input
+                        type="checkbox"
+                        name="can_read"
+                        value="1"
+                        @checked($read)
+                    >
+                    Izin baca
+                </label>
+
+                <label
+                    class="flex items-center gap-3 bg-slate-50 border rounded-xl p-4 text-sm"
+                >
+                    <input
+                        type="checkbox"
+                        name="can_upload"
+                        id="grant-upload"
+                        value="1"
+                        @checked(old('can_upload'))
+                    >
+                    Izin upload
+                </label>
+            </div>
+
+            <label class="block text-xs font-semibold text-slate-600">
+                Dokumen target
+
+                <select
+                    name="document_id"
+                    id="grant-document"
+                    class="block mt-2 border rounded-xl p-3 w-full text-sm disabled:opacity-50"
+                >
+                    <option value="">
+                        Semua dokumen / global
+                    </option>
+
+                    @foreach($documents as $doc)
+                        <option
+                            value="{{ $doc->id }}"
+                            @selected(old('document_id') == $doc->id)
+                        >
+                            {{ $doc->title }} ({{ $doc->tahun }})
+                        </option>
+                    @endforeach
+                </select>
+            </label>
+
+            <p class="text-xs text-slate-500">
+                Upload selalu berlaku global.
+                Untuk baca satu dokumen sekaligus upload,
+                buat dua pemberian izin terpisah.
+            </p>
+
+            <p class="text-xs text-slate-500">
+                Penerima harus memiliki fitur Baca atau Upload
+                yang sesuai di Hak Akses.
+                Pemberian izin ditolak jika fitur tersebut dinonaktifkan.
+            </p>
+        </section>
+
+        <section class="border-t pt-5 space-y-3">
+            <h2 class="text-sm font-bold text-slate-700">
+                3. Masa berlaku
+            </h2>
+
+            <div class="grid sm:grid-cols-2 gap-3">
+                <label
+                    class="flex gap-2 items-center border rounded-xl p-3 text-xs"
+                >
+                    <input
+                        type="radio"
+                        name="duration_type"
+                        value="default"
+                        @checked($duration === 'default')
+                    >
+                    3 hari ke depan · sampai 23:59:59
+                </label>
+
+                <label
+                    class="flex gap-2 items-center border rounded-xl p-3 text-xs"
+                >
+                    <input
+                        type="radio"
+                        name="duration_type"
+                        value="custom"
+                        @checked($duration === 'custom')
+                    >
+                    Pilih tanggal berakhir
+                </label>
+            </div>
+
+            <div
+                id="duration-custom-box"
+                @class(['hidden' => $duration !== 'custom'])
+            >
+                <label class="block text-xs font-semibold text-slate-600">
+                    Tanggal berakhir
+
+                    <input
+                        type="date"
+                        name="expired_at"
+                        value="{{ old('expired_at') }}"
+                        min="{{ now()->format('Y-m-d') }}"
+                        @required($duration === 'custom')
+                        @disabled($duration !== 'custom')
+                        class="block mt-2 border rounded-xl p-3 w-full text-sm"
+                    >
+                </label>
+            </div>
+        </section>
+
+        <button
+            class="w-full bg-sage-600 text-white rounded-xl p-3 text-sm font-bold"
+        >
+            Simpan Izin Akses
+        </button>
     </form>
 </div>
 
 <script>
-    function toggleTargetInput(type) {
-        document.getElementById('target-single-box').classList.add('hidden');
-        document.getElementById('target-angkatan-box').classList.add('hidden');
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('grant-access-form');
+    const upload = document.getElementById('grant-upload');
+    const documentSelect = document.getElementById('grant-document');
 
-        if (type === 'single') {
-            document.getElementById('target-single-box').classList.remove('hidden');
-        } else if (type === 'angkatan') {
-            document.getElementById('target-angkatan-box').classList.remove('hidden');
+    function visibility(id, show) {
+        const box = document.getElementById(id);
+
+        box.classList.toggle('hidden', !show);
+
+        box.querySelectorAll('input').forEach(input => {
+            input.disabled = !show;
+            input.required = show;
+        });
+    }
+
+    function sync() {
+        const target = form.querySelector(
+            '[name="target_type"]:checked'
+        ).value;
+
+        const custom = form.querySelector(
+            '[name="duration_type"]:checked'
+        ).value === 'custom';
+
+        visibility('target-single-box', target === 'single');
+        visibility('target-angkatan-box', target === 'angkatan');
+        visibility('duration-custom-box', custom);
+
+        documentSelect.disabled = upload.checked;
+
+        if (upload.checked) {
+            documentSelect.value = '';
         }
     }
 
-    function toggleDurationInput(type) {
-        if (type === 'custom') {
-            document.getElementById('duration-custom-box').classList.remove('hidden');
-        } else {
-            document.getElementById('duration-custom-box').classList.add('hidden');
-        }
-    }
+    form.addEventListener('change', sync);
+    sync();
+});
 </script>
 @endsection

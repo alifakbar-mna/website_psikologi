@@ -2,193 +2,86 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Document;
 use App\Models\Bookmark;
+use App\Models\Document;
 use App\Models\Like;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class BookmarkLikeController extends Controller
 {
-    /*
-    |--------------------------------------------------------------------------
-    | Helper: Cek Akses User ke Dokumen
-    |--------------------------------------------------------------------------
-    */
-
-    private function checkDocumentAccess($document)
-    {
-        $user = Auth::user();
-
-        // Admin dan Dosen selalu boleh
-        if ($user->isAdmin() || $user->isDosen()) {
-            return true;
-        }
-
-        // Mahasiswa harus punya permission aktif
-        return $user->hasAccessToDocument($document->id);
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Halaman Simpanan Saya
-    |--------------------------------------------------------------------------
-    */
-
     public function index()
     {
-        $user = Auth::user();
+        $user = auth()->user();
 
-        /*
-        |--------------------------------------------------------------------------
-        | Mahasiswa yang belum punya akses tidak boleh membuka bookmark
-        |--------------------------------------------------------------------------
-        */
+        $documents = Document::published()
+            ->whereHas(
+                'bookmarks',
+                fn ($query) => $query->where('user_id', $user->id)
+            )
+            ->with(['category', 'uploader', 'likes', 'bookmarks'])
+            ->latest()
+            ->paginate(12);
 
-        if ($user->isMahasiswa() && !$user->hasAnyActiveAccess()) {
-            return redirect()
-                ->route('student.requests')
-                ->with(
-                    'error',
-                    'Anda belum memiliki akses. Silakan ajukan permohonan akses terlebih dahulu.'
-                );
-        }
-
-        $userId = $user->id;
-
-        // Mengambil dokumen yang telah di-bookmark oleh user
-        $bookmarkedDocuments = Document::whereHas('bookmarks', function ($query) use ($userId) {
-            $query->where('user_id', $userId);
-        })
-        ->with(['category', 'likes', 'bookmarks'])
-        ->latest()
-        ->paginate(12);
-
-        return view('student-bookmarks', [
-            'documents' => $bookmarkedDocuments
-        ]);
+        return view('student-bookmarks', compact('documents'));
     }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Toggle Bookmark
-    |--------------------------------------------------------------------------
-    */
 
     public function toggleBookmark($id)
     {
-        $user = Auth::user();
-
-        $document = Document::with('category')->findOrFail($id);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Cek permission
-        |--------------------------------------------------------------------------
-        */
-
-        if (!$this->checkDocumentAccess($document)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Anda belum memiliki akses ke dokumen ini.'
-            ], 403);
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Cek apakah sudah di-bookmark
-        |--------------------------------------------------------------------------
-        */
-
-        $bookmark = Bookmark::where('user_id', $user->id)
-            ->where('document_id', $document->id)
-            ->first();
-
-        if ($bookmark) {
-
-            $bookmark->delete();
-
-            $isBookmarked = false;
-            $message = 'Dokumen dihapus dari Simpanan Saya.';
-
-        } else {
-
-            Bookmark::create([
-                'user_id' => $user->id,
-                'document_id' => $document->id,
-            ]);
-
-            $isBookmarked = true;
-            $message = 'Dokumen berhasil disimpan ke Simpanan Saya.';
-        }
-
-        return response()->json([
-            'success' => true,
-            'is_bookmarked' => $isBookmarked,
-            'message' => $message
-        ]);
+        return $this->toggle($id, Bookmark::class);
     }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Toggle Like
-    |--------------------------------------------------------------------------
-    */
 
     public function toggleLike($id)
     {
-        $user = Auth::user();
+        return $this->toggle($id, Like::class);
+    }
 
-        $document = Document::with('category')->findOrFail($id);
+    private function toggle($id, string $model)
+    {
+        return DB::transaction(function () use ($id, $model) {
+            $user = auth()->user();
+            $document = Document::lockForUpdate()->findOrFail($id);
 
-        /*
-        |--------------------------------------------------------------------------
-        | Cek permission
-        |--------------------------------------------------------------------------
-        */
+            abort_unless(
+                $document->isPublished()
+                    && $user->hasAccessToDocument($id),
+                403,
+                'Izin baca belum aktif.'
+            );
 
-        if (!$this->checkDocumentAccess($document)) {
+            $record = $model::withTrashed()
+                ->where('user_id', $user->id)
+                ->where('document_id', $id)
+                ->first();
+
+            $active = ! $record || $record->trashed();
+
+            if (! $record) {
+                $model::create([
+                    'user_id' => $user->id,
+                    'document_id' => $id,
+                ]);
+            } elseif ($active) {
+                $record->restore();
+                $record->update(['deleted_batch_id' => null]);
+            } else {
+                $record->delete();
+            }
+
+            if ($model === Bookmark::class) {
+                return response()->json([
+                    'success' => true,
+                    'is_bookmarked' => $active,
+                    'message' => $active
+                        ? 'Dokumen disimpan.'
+                        : 'Dokumen dikeluarkan dari Simpanan Saya.',
+                ]);
+            }
+
             return response()->json([
-                'success' => false,
-                'message' => 'Anda belum memiliki akses ke dokumen ini.'
-            ], 403);
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Cek apakah sudah di-like
-        |--------------------------------------------------------------------------
-        */
-
-        $like = Like::where('user_id', $user->id)
-            ->where('document_id', $document->id)
-            ->first();
-
-        if ($like) {
-
-            $like->delete();
-
-            $isLiked = false;
-
-        } else {
-
-            Like::create([
-                'user_id' => $user->id,
-                'document_id' => $document->id,
+                'success' => true,
+                'is_liked' => $active,
+                'total_likes' => Like::where('document_id', $id)->count(),
             ]);
-
-            $isLiked = true;
-        }
-
-        $totalLikes = Like::where('document_id', $document->id)->count();
-
-        return response()->json([
-            'success' => true,
-            'is_liked' => $isLiked,
-            'total_likes' => $totalLikes
-        ]);
+        });
     }
 }

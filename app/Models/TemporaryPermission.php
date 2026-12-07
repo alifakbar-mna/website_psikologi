@@ -3,47 +3,71 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class TemporaryPermission extends Model
 {
+    use SoftDeletes;
+
+    public bool $sendNotification = true;
+
     protected $fillable = [
         'user_id',
         'target_angkatan',
         'is_all_students',
         'document_id',
         'can_read',
-        'can_download',
         'can_upload',
         'expired_at',
         'granted_by',
+        'source_type',
+        'document_request_id',
+        'revocation_reason',
     ];
 
     protected $casts = [
+        'user_id' => 'integer',
+        'document_id' => 'integer',
+        'granted_by' => 'integer',
+        'document_request_id' => 'integer',
         'target_angkatan' => 'integer',
         'is_all_students' => 'boolean',
         'can_read' => 'boolean',
-        'can_download' => 'boolean',
         'can_upload' => 'boolean',
-        'expired_at' => 'datetime', // Otomatis dikonversi ke Carbon Instance
+        'expired_at' => 'datetime',
     ];
 
-    // Scope untuk mengecek apakah izin masih berlaku (Belum Expired)
-    public function scopeActive($query) {
+    public function scopeActive($query)
+    {
         return $query->where('expired_at', '>', now());
     }
 
-    // Relasi: Penerima akses jika ditembak per individu satu mahasiswa
-    public function user() {
-        return $this->belongsTo(User::class, 'user_id');
+    public function user()
+    {
+        return $this->belongsTo(
+            User::class,
+            'user_id'
+        )->withTrashed();
     }
 
-    // Relasi: Dokumen target (bisa null jika akses bersifat global untuk semua dokumen)
-    public function document() {
+    public function document()
+    {
         return $this->belongsTo(Document::class);
     }
 
-    // Relasi: Dosen/Admin yang memberikan akses ini
-    public function grantor() {
-        return $this->belongsTo(User::class, 'granted_by');
+    public function grantor()
+    {
+        return $this->belongsTo(
+            User::class,
+            'granted_by'
+        )->withTrashed();
+    }
+
+    public function accessRequest()
+    {
+        return $this->belongsTo(
+            DocumentRequest::class,
+            'document_request_id'
+        )->withTrashed();
     }
 }

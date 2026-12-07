@@ -1,668 +1,290 @@
-@extends('layouts.app', ['title' => 'Status Permohonan - Mahasiswa'])
+@extends('layouts.app', ['title' => 'Permohonan Akses'])
 
 @section('content')
-<div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+@php
+    $requestOptions = [
+        'baca_sistem' => 'Baca seluruh dokumen',
+        'upload' => 'Izin upload laporan',
+    ];
 
-    {{-- =========================================================
-         HEADER
-    ========================================================== --}}
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-            <h1 class="text-2xl font-bold text-slate-800 tracking-tight">
-                Status Permohonan Akses
-            </h1>
+    $requestLabels = [
+        'baca_sistem' => 'Baca seluruh dokumen',
+        'baca_dokumen' => 'Baca dokumen tertentu',
+        'upload' => 'Izin upload laporan',
+    ];
 
-            <p class="text-xs text-slate-500 mt-1">
-                Pantau status izin baca, download, atau upload laporan kasus Anda.
-            </p>
-        </div>
+    $statusLabels = [
+        'pending' => 'Menunggu',
+        'approved' => 'Disetujui',
+        'rejected' => 'Ditolak',
+    ];
 
-        {{-- Modal Trigger --}}
-        <button
-            onclick="openRequestModal()"
-            class="bg-sage-600 hover:bg-sage-700 text-white font-medium px-5 py-2.5 rounded-xl text-xs flex items-center gap-2 transition shadow-sm self-start sm:self-auto"
-        >
-            <i data-lucide="plus-circle" class="w-4 h-4"></i>
-            <span>Buat Permohonan Baru</span>
-        </button>
+    $selectedType = array_key_exists(
+        old('request_type', 'baca_sistem'),
+        $requestOptions
+    )
+        ? old('request_type', 'baca_sistem')
+        : 'baca_sistem';
+@endphp
+
+<div class="max-w-5xl mx-auto space-y-6">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800">
+            Permohonan Akses
+        </h1>
+
+        <p class="text-xs text-slate-500 mt-2">
+            Ajukan izin baca atau upload dan pantau status permohonanmu.
+        </p>
     </div>
 
-
-    {{-- =========================================================
-         SUCCESS MESSAGE
-    ========================================================== --}}
-    @if (session('success'))
-        <div class="bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs p-4 rounded-xl flex items-center gap-2">
-            <i data-lucide="check-circle" class="w-4 h-4 flex-shrink-0"></i>
-
-            <span>{{ session('success') }}</span>
-        </div>
-    @endif
-
-
-    {{-- =========================================================
-         ERROR MESSAGE
-    ========================================================== --}}
-    @if ($errors->any())
-        <div class="bg-rose-50 border border-rose-200 text-rose-700 text-xs p-4 rounded-xl">
-            <div class="flex items-start gap-2">
-                <i data-lucide="alert-circle" class="w-4 h-4 flex-shrink-0 mt-0.5"></i>
-
-                <div>
-                    <p class="font-semibold mb-1">
-                        Permohonan tidak dapat dikirim.
-                    </p>
-
-                    <ul class="list-disc list-inside space-y-1">
-                        @foreach ($errors->all() as $error)
-                            <li>{{ $error }}</li>
-                        @endforeach
-                    </ul>
-                </div>
-            </div>
-        </div>
-    @endif
-
-
-    {{-- =========================================================
-         REQUEST TABLE LIST
-    ========================================================== --}}
-    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-
-        <div class="overflow-x-auto">
-
-            <table class="w-full text-left border-collapse">
-
-                <thead>
-                    <tr class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase border-b border-slate-200/80">
-
-                        <th class="p-4">
-                            Tipe Request
-                        </th>
-
-                        <th class="p-4">
-                            Target Dokumen
-                        </th>
-
-                        <th class="p-4">
-                            Alasan Mahasiswa
-                        </th>
-
-                        <th class="p-4">
-                            Status
-                        </th>
-
-                        <th class="p-4">
-                            Masa Berlaku
-                        </th>
-
-                        <th class="p-4">
-                            Catatan / Alasan Ditolak
-                        </th>
-
-                        <th class="p-4">
-                            Tanggal Submit
-                        </th>
-
-                    </tr>
-                </thead>
-
-
-                <tbody class="divide-y divide-slate-100 text-xs text-slate-700">
-
-                    @forelse($requests as $req)
-
-                        <tr class="hover:bg-slate-50/50 transition">
-
-                            {{-- =================================================
-                                 REQUEST TYPE
-                            ================================================== --}}
-                            <td class="p-4 font-semibold capitalize">
-
-                                <span class="px-2.5 py-1 rounded-lg text-[10px] bg-slate-100 text-slate-700">
-
-                                    @if($req->request_type === 'baca_sistem')
-                                        Izin Baca / Akses Sistem
-
-                                    @elseif($req->request_type === 'download')
-                                        Download PDF
-
-                                    @elseif($req->request_type === 'upload')
-                                        Upload Dokumen
-
-                                    @else
-                                        {{ str_replace('_', ' ', $req->request_type) }}
-                                    @endif
-
-                                </span>
-
-                            </td>
-
-
-                            {{-- =================================================
-                                 TARGET DOCUMENT
-                            ================================================== --}}
-                            <td class="p-4 max-w-[200px]">
-
-                                @if($req->document)
-
-                                    <div class="truncate" title="{{ $req->document->title }}">
-                                        {{ $req->document->title }}
-                                    </div>
-
-                                @else
-
-                                    <span class="text-slate-400">
-                                        Akses Global Sistem
-                                    </span>
-
-                                @endif
-
-                            </td>
-
-
-                            {{-- =================================================
-                                 REASON
-                            ================================================== --}}
-                            <td class="p-4 max-w-[250px] text-slate-500 italic">
-
-                                <div
-                                    class="truncate"
-                                    title="{{ $req->reason }}"
-                                >
-                                    "{{ $req->reason }}"
-                                </div>
-
-                            </td>
-
-
-                            {{-- =================================================
-                                 STATUS
-                            ================================================== --}}
-                            <td class="p-4">
-
-                                @if($req->status === 'pending')
-
-                                    <span class="px-2.5 py-1 text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 rounded-full">
-                                        Pending
-                                    </span>
-
-                                @elseif($req->status === 'approved')
-
-                                    @if($req->expired_at && $req->expired_at->isPast())
-
-                                        <span class="px-2.5 py-1 text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-300 rounded-full">
-                                            Kedaluwarsa
-                                        </span>
-
-                                    @else
-
-                                        <span class="px-2.5 py-1 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">
-                                            Disetujui
-                                        </span>
-
-                                    @endif
-
-                                @else
-
-                                    <span class="px-2.5 py-1 text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 rounded-full">
-                                        Ditolak
-                                    </span>
-
-                                @endif
-
-                            </td>
-
-
-                            {{-- =================================================
-                                 EXPIRATION
-                            ================================================== --}}
-                            <td class="p-4 text-[11px]">
-
-                                @if($req->status === 'approved' && $req->expired_at)
-
-                                    @if($req->expired_at->isFuture())
-
-                                        <div class="text-emerald-700 font-medium">
-                                            s.d. {{ $req->expired_at->format('d M Y, H:i') }}
-                                        </div>
-
-                                        <div class="text-[10px] text-slate-400">
-                                            ({{ $req->expired_at->diffForHumans() }})
-                                        </div>
-
-                                    @else
-
-                                        <div class="text-rose-600 font-medium line-through">
-                                            {{ $req->expired_at->format('d M Y, H:i') }}
-                                        </div>
-
-                                        <div class="text-[10px] text-rose-500 font-semibold">
-                                            Akses Berakhir
-                                        </div>
-
-                                    @endif
-
-                                @elseif($req->status === 'approved')
-
-                                    <span class="text-slate-500 font-medium">
-                                        Permanen
-                                    </span>
-
-                                @else
-
-                                    <span class="text-slate-400">
-                                        -
-                                    </span>
-
-                                @endif
-
-                            </td>
-
-
-                            {{-- =================================================
-                                 REJECT REASON
-                            ================================================== --}}
-                            <td class="p-4 text-slate-500 max-w-[250px]">
-
-                                @if($req->reject_reason)
-
-                                    <div
-                                        class="truncate"
-                                        title="{{ $req->reject_reason }}"
-                                    >
-                                        {{ $req->reject_reason }}
-                                    </div>
-
-                                @else
-
-                                    <span class="text-slate-400">
-                                        -
-                                    </span>
-
-                                @endif
-
-                            </td>
-
-
-                            {{-- =================================================
-                                 CREATED AT
-                            ================================================== --}}
-                            <td class="p-4 text-slate-400 text-[11px] whitespace-nowrap">
-
-                                {{ $req->created_at->format('d M Y, H:i') }}
-
-                            </td>
-
-                        </tr>
-
-                    @empty
-
-                        <tr>
-
-                            <td
-                                colspan="7"
-                                class="p-8 text-center text-slate-400"
-                            >
-                                Belum ada riwayat permohonan akses.
-                            </td>
-
-                        </tr>
-
-                    @endforelse
-
-                </tbody>
-
-            </table>
-
-        </div>
-
-    </div>
-
-</div>
-
-
-{{-- =========================================================
-     REQUEST MODAL
-========================================================= --}}
-<div
-    id="request-modal"
-    class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden"
->
-
-    <div
-        class="bg-white max-w-md w-full rounded-2xl p-6 space-y-5 shadow-xl border border-slate-100"
+    <form
+        method="POST"
+        action="{{ route('student.requests.store') }}"
+        class="bg-white border border-slate-200 shadow-sm rounded-2xl p-6 space-y-5"
     >
+        @csrf
 
-        {{-- =====================================================
-             MODAL HEADER
-        ====================================================== --}}
-        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h2 class="text-sm font-bold text-slate-800">
+            Ajukan permohonan baru
+        </h2>
 
-            <h3 class="text-sm font-bold text-slate-800">
-                Form Pengajuan Permohonan Akses
-            </h3>
+        <label class="block text-xs font-bold text-slate-600">
+            Jenis permohonan
 
-            <button
-                type="button"
-                onclick="closeRequestModal()"
-                class="text-slate-400 hover:text-slate-600"
+            <select
+                name="request_type"
+                required
+                class="block mt-2 w-full border border-slate-200 rounded-xl p-3 text-sm"
             >
-                <i data-lucide="x" class="w-4 h-4"></i>
-            </button>
+                @foreach($requestOptions as $value => $label)
+                    <option
+                        value="{{ $value }}"
+                        @selected($selectedType === $value)
+                    >
+                        {{ $label }}
+                    </option>
+                @endforeach
+            </select>
+        </label>
 
-        </div>
+        <p class="text-xs text-slate-400 leading-5">
+            Untuk meminta akses satu dokumen, buka katalog lalu
+            pilih Ajukan Izin Baca pada dokumen tersebut.
+        </p>
 
+        <label class="block text-xs font-bold text-slate-600">
+            Alasan permohonan
 
-        {{-- =====================================================
-             FORM
-        ====================================================== --}}
-        <form
-            action="{{ route('student.requests.store') }}"
-            method="POST"
-            id="request-form"
-            class="space-y-4"
+            <textarea
+                name="reason"
+                required
+                maxlength="500"
+                rows="4"
+                placeholder="Jelaskan keperluan aksesmu."
+                class="block mt-2 w-full border border-slate-200 rounded-xl p-3 text-sm"
+            >{{ old('reason') }}</textarea>
+        </label>
+
+        <p class="text-xs text-slate-400">
+            Maksimal 500 karakter.
+        </p>
+
+        <button
+            type="submit"
+            class="bg-sage-600 hover:bg-sage-700 text-white rounded-xl px-5 py-3 text-xs font-bold"
         >
+            Kirim Permohonan
+        </button>
+    </form>
 
-            @csrf
+    <section class="space-y-3">
+        <h2 class="text-sm font-bold text-slate-700">
+            Status permohonan saya
+        </h2>
 
+        @forelse($requests as $req)
+            @php
+                $requestTitle = $requestLabels[$req->request_type]
+                    ?? $req->request_type;
 
-            {{-- =================================================
-                 REQUEST TYPE
-            ================================================== --}}
-            <div>
+                $statusLabel = $statusLabels[$req->status]
+                    ?? $req->status;
 
-                <label
-                    for="request_type"
-                    class="block text-xs font-semibold text-slate-600 mb-1"
-                >
-                    Jenis Akses
-                </label>
+                $access = $req->accessSummary();
 
-                <select
-                    name="request_type"
-                    id="request_type"
-                    required
-                    class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 focus:outline-none focus:border-sage-600"
-                >
+                $statusStyle = match ($req->status) {
+                    'approved' => 'bg-emerald-50 text-emerald-700',
+                    'rejected' => 'bg-rose-50 text-rose-700',
+                    default => 'bg-amber-50 text-amber-700',
+                };
+            @endphp
 
-                    <option value="baca_sistem">
-                        Izin Baca / Akses Sistem
-                    </option>
+            <article class="relative bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm hover:border-sage-400 transition">
+                <button
+                    type="button"
+                    data-open-dialog="request-detail-{{ $req->id }}"
+                    aria-label="Lihat detail permohonan {{ $requestTitle }}"
+                    class="absolute inset-0 rounded-2xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage-500"
+                ></button>
 
-                    <option value="download">
-                        Izin Download File PDF Spesifik
-                    </option>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-slate-700">
+                        {{ $requestTitle }}
+                    </h3>
 
-                    <option value="upload">
-                        Izin Upload Dokumen Baru
-                    </option>
+                    <span class="text-xs font-bold px-3 py-1 rounded-lg {{ $statusStyle }}">
+                        {{ $statusLabel }}
+                    </span>
+                </div>
 
-                </select>
+                @if($req->document)
+                    <p class="text-xs font-semibold text-slate-600 break-words">
+                        {{ $req->document->title }}
+                    </p>
+                @endif
 
-            </div>
-
-
-            {{-- =================================================
-                 DOCUMENT
-            ================================================== --}}
-            <div id="document-field" class="hidden">
-
-                <label
-                    for="document_id"
-                    class="block text-xs font-semibold text-slate-600 mb-1"
-                >
-                    Target Dokumen
-                    <span class="text-rose-500">*</span>
-                </label>
-
-                <select
-                    name="document_id"
-                    id="document_id"
-                    class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 focus:outline-none focus:border-sage-600"
-                >
-
-                    <option value="">
-                        -- Pilih Dokumen --
-                    </option>
-
-                    @foreach($documents as $doc)
-
-                        <option value="{{ $doc->id }}">
-                            {{ $doc->title }}
-                        </option>
-
-                    @endforeach
-
-                </select>
-
-                <p class="text-[10px] text-slate-400 mt-1">
-                    Dokumen wajib dipilih untuk permohonan download.
+                <p class="text-xs text-slate-500 line-clamp-2 break-words">
+                    {{ $req->reason }}
                 </p>
 
+                @if($req->reject_reason)
+                    <p class="text-xs text-rose-700 line-clamp-2 break-words">
+                        Alasan penolakan: {{ $req->reject_reason }}
+                    </p>
+                @endif
+
+                @if($req->status === 'approved')
+                    <p class="text-xs font-semibold {{ $access['state'] === 'active' ? 'text-emerald-700' : 'text-slate-500' }}">
+                        {{ $access['label'] }}
+
+                        @if($access['until'])
+                            · {{ $access['state'] === 'active' ? 'Sampai' : 'Sejak' }}
+                            {{ $access['until']->format('d M Y H:i:s') }}
+                        @endif
+                    </p>
+                @endif
+
+                <p class="text-xs text-slate-400">
+                    Diajukan {{ $req->created_at->format('d M Y H:i') }}
+                </p>
+            </article>
+        @empty
+            <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-400">
+                Belum ada permohonan.
             </div>
+        @endforelse
+    </section>
+</div>
 
+@foreach($requests as $req)
+    @php
+        $requestTitle = $requestLabels[$req->request_type]
+            ?? $req->request_type;
 
-            {{-- =================================================
-                 REASON
-            ================================================== --}}
-            <div>
+        $statusLabel = $statusLabels[$req->status]
+            ?? $req->status;
 
-                <label
-                    for="reason"
-                    class="block text-xs font-semibold text-slate-600 mb-1"
-                >
-                    Alasan Pengajuan
-                </label>
+        $access = $req->accessSummary();
+    @endphp
 
-                <textarea
-                    name="reason"
-                    id="reason"
-                    rows="3"
-                    maxlength="500"
-                    required
-                    placeholder="Jelaskan kebutuhan studi / referensi Anda..."
-                    class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 focus:outline-none focus:border-sage-600"
-                >{{ old('reason') }}</textarea>
+    <dialog
+        id="request-detail-{{ $req->id }}"
+        aria-labelledby="request-title-{{ $req->id }}"
+        class="rounded-2xl border-0 p-0"
+        style="width:min(34rem,calc(100vw - 2rem))"
+    >
+        <div class="flex flex-col" style="max-height:85vh">
+            <header class="flex justify-between items-start gap-3 p-5 border-b">
+                <div>
+                    <h2
+                        id="request-title-{{ $req->id }}"
+                        class="text-base font-bold text-slate-800"
+                    >
+                        {{ $requestTitle }}
+                    </h2>
 
-                <div class="text-[10px] text-slate-400 mt-1">
-                    Maksimal 500 karakter.
+                    <p class="text-xs text-slate-500 mt-2">
+                        {{ $statusLabel }}
+                    </p>
                 </div>
-
-            </div>
-
-
-            {{-- =================================================
-                 BUTTON
-            ================================================== --}}
-            <div class="pt-2 flex justify-end gap-2">
 
                 <button
                     type="button"
-                    onclick="closeRequestModal()"
-                    class="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    data-dialog-close
+                    aria-label="Tutup detail permohonan"
+                    class="shrink-0 p-2 rounded-lg hover:bg-slate-100"
                 >
-                    Batal
+                    ✕
                 </button>
+            </header>
 
-                <button
-                    type="submit"
-                    class="px-5 py-2.5 bg-sage-600 hover:bg-sage-700 text-white rounded-xl text-xs font-bold transition shadow-sm"
-                >
-                    Kirim Permohonan
-                </button>
+            <div class="p-5 overflow-y-auto space-y-5">
+                @if($req->document)
+                    <div>
+                        <h3 class="text-xs font-bold text-slate-500">
+                            Dokumen
+                        </h3>
 
+                        <p class="text-sm text-slate-700 mt-2 break-words">
+                            {{ $req->document->title }}
+                        </p>
+                    </div>
+                @endif
+
+                <div>
+                    <h3 class="text-xs font-bold text-slate-500">
+                        Alasan permohonan
+                    </h3>
+
+                    <p class="text-sm text-slate-600 mt-2 whitespace-pre-wrap break-words">{{ $req->reason }}</p>
+                </div>
+
+                @if($req->reject_reason)
+                    <div class="bg-rose-50 rounded-xl p-4">
+                        <h3 class="text-xs font-bold text-rose-700">
+                            Alasan penolakan
+                        </h3>
+
+                        <p class="text-sm text-rose-700 mt-2 whitespace-pre-wrap break-words">{{ $req->reject_reason }}</p>
+                    </div>
+                @endif
+
+                @if($req->status === 'approved')
+                    <div class="bg-slate-50 rounded-xl p-4">
+                        <h3 class="text-xs font-bold text-slate-500">
+                            Masa izin terkini
+                        </h3>
+
+                        <p class="text-sm font-semibold text-slate-700 mt-2">
+                            {{ $access['label'] }}
+                        </p>
+
+                        @if($access['until'])
+                            <p class="text-sm text-slate-600 mt-2">
+                                {{ $access['state'] === 'active' ? 'Berlaku sampai' : 'Berakhir pada' }}
+                                {{ $access['until']->format('d M Y H:i:s') }}
+                                ({{ config('app.timezone') }})
+                            </p>
+                        @endif
+
+                        @if($access['reason'])
+                            <p class="text-sm text-slate-600 mt-2 whitespace-pre-wrap break-words">Alasan pencabutan: {{ $access['reason'] }}</p>
+                        @endif
+
+                        <p class="text-xs text-slate-400 mt-2 leading-5">
+                            Informasi ini mengikuti izin dari permohonan ini.
+                            Izin lain dan pengaturan Hak Akses akun tetap
+                            berlaku secara terpisah.
+                        </p>
+                    </div>
+                @endif
+
+                <p class="text-xs text-slate-400">
+                    Diajukan {{ $req->created_at->format('d M Y H:i') }}
+                </p>
             </div>
-
-        </form>
-
-    </div>
-
-</div>
-
-
-{{-- =========================================================
-     JAVASCRIPT
-========================================================= --}}
-<script>
-
-document.addEventListener('DOMContentLoaded', function () {
-
-    const modal = document.getElementById('request-modal');
-
-    const requestType =
-        document.getElementById('request_type');
-
-    const documentField =
-        document.getElementById('document-field');
-
-    const documentSelect =
-        document.getElementById('document_id');
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | UPDATE DOCUMENT FIELD
-    |--------------------------------------------------------------------------
-    */
-
-    function updateDocumentField() {
-
-        const isDownload =
-            requestType.value === 'download';
-
-
-        if (isDownload) {
-
-            // Tampilkan field
-            documentField.classList.remove('hidden');
-
-            // Wajib memilih dokumen
-            documentSelect.required = true;
-
-        } else {
-
-            // Sembunyikan field
-            documentField.classList.add('hidden');
-
-            // Tidak wajib
-            documentSelect.required = false;
-
-            // Hapus pilihan
-            documentSelect.value = '';
-
-        }
-
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | CHANGE REQUEST TYPE
-    |--------------------------------------------------------------------------
-    */
-
-    requestType.addEventListener(
-        'change',
-        updateDocumentField
-    );
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | INITIAL STATE
-    |--------------------------------------------------------------------------
-    */
-
-    updateDocumentField();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | CLOSE MODAL WHEN CLICKING BACKDROP
-    |--------------------------------------------------------------------------
-    */
-
-    modal.addEventListener('click', function (event) {
-
-        if (event.target === modal) {
-            closeRequestModal();
-        }
-
-    });
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | ESC TO CLOSE
-    |--------------------------------------------------------------------------
-    */
-
-    document.addEventListener('keydown', function (event) {
-
-        if (event.key === 'Escape') {
-            closeRequestModal();
-        }
-
-    });
-
-});
-
-
-/*
-|--------------------------------------------------------------------------
-| OPEN MODAL
-|--------------------------------------------------------------------------
-*/
-
-function openRequestModal() {
-
-    const modal =
-        document.getElementById('request-modal');
-
-    modal.classList.remove('hidden');
-
-    const requestType =
-        document.getElementById('request_type');
-
-    const documentField =
-        document.getElementById('document-field');
-
-    const documentSelect =
-        document.getElementById('document_id');
-
-
-    if (requestType.value === 'download') {
-
-        documentField.classList.remove('hidden');
-
-        documentSelect.required = true;
-
-    } else {
-
-        documentField.classList.add('hidden');
-
-        documentSelect.required = false;
-
-    }
-
-}
-
-
-/*
-|--------------------------------------------------------------------------
-| CLOSE MODAL
-|--------------------------------------------------------------------------
-*/
-
-function closeRequestModal() {
-
-    document
-        .getElementById('request-modal')
-        .classList.add('hidden');
-
-}
-
-</script>
-
+        </div>
+    </dialog>
+@endforeach
 @endsection
