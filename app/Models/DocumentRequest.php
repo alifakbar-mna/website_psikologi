@@ -10,9 +10,7 @@ class DocumentRequest extends Model
 {
     use HasFactory, SoftDeletes;
 
-    protected $with = [
-        'accessGrants',
-    ];
+    protected $with = ['accessGrants'];
 
     protected $fillable = [
         'user_id',
@@ -43,6 +41,128 @@ class DocumentRequest extends Model
             });
     }
 
+    public function accessGrants()
+    {
+        return $this->hasMany(
+            TemporaryPermission::class,
+            'document_request_id'
+        )->withTrashed();
+    }
+
+    public function accessSummary(): array
+    {
+        if ($this->status !== 'approved') {
+            return [
+                'state' => 'none',
+                'label' => 'Belum ada izin',
+                'until' => null,
+                'reason' => null,
+            ];
+        }
+
+        $grants = $this->accessGrants->filter(function ($grant) {
+            if (
+                $grant->user_id !== $this->user_id
+                || ! $grant->expired_at
+            ) {
+                return false;
+            }
+
+            return match ($this->request_type) {
+                'upload' => $grant->can_upload
+                    && $grant->document_id === null,
+
+                'baca_sistem' => $grant->can_read
+                    && $grant->document_id === null,
+
+                'baca_dokumen' => $grant->can_read
+                    && $this->document_id !== null
+                    && $grant->document_id === $this->document_id,
+
+                default => false,
+            };
+        });
+
+        if ($grants->isEmpty()) {
+            return [
+                'state' => 'unknown',
+                'label' => 'Izin belum dapat diverifikasi',
+                'until' => null,
+                'reason' => null,
+            ];
+        }
+
+        $stamp = now();
+
+        $active = $grants
+            ->filter(
+                fn ($grant) => ! $grant->trashed()
+                    && $grant->expired_at->greaterThan($stamp)
+            )
+            ->sortByDesc(
+                fn ($grant) => $grant->expired_at->timestamp
+            )
+            ->first();
+
+        if ($active) {
+            return [
+                'state' => 'active',
+                'label' => 'Izin masih berlaku',
+                'until' => $active->expired_at,
+                'reason' => null,
+            ];
+        }
+
+        $last = $grants
+            ->sortByDesc(
+                fn ($grant) => min(
+                    $grant->expired_at->timestamp,
+                    $grant->deleted_at?->timestamp ?? PHP_INT_MAX
+                )
+            )
+            ->first();
+
+        $revoked = $last->deleted_at
+            && $last->deleted_at->lessThan($last->expired_at);
+
+        return [
+            'state' => $revoked ? 'revoked' : 'expired',
+
+            'label' => $revoked
+                ? 'Izin dicabut'
+                : 'Izin kedaluwarsa',
+
+            'until' => $revoked
+                ? $last->deleted_at
+                : $last->expired_at,
+
+            'reason' => $revoked
+                ? $last->revocation_reason
+                : null,
+        ];
+    }
+
+    public function syncAccessExpiry(): void
+    {
+        if (
+            $this->status !== 'approved'
+            || $this->trashed()
+        ) {
+            return;
+        }
+
+        $this->unsetRelation('accessGrants');
+
+        $summary = $this->accessSummary();
+
+        if ($summary['until']) {
+            // Perubahan tanggal tidak mengirim ulang email keputusan.
+            $this->forceFill([
+                'expired_at' => $summary['until'],
+            ])->saveQuietly();
+        }
+    }
+
     public function user()
     {
         return $this->belongsTo(
@@ -54,89 +174,6 @@ class DocumentRequest extends Model
     public function document()
     {
         return $this->belongsTo(Document::class);
-    }
-
-    public function accessGrants()
-    {
-        return $this->hasMany(
-            TemporaryPermission::class,
-            'document_request_id'
-        )->withTrashed();
-    }
-
-    public function accessSummary(): ?array
-    {
-        if ($this->status !== 'approved') {
-            return null;
-        }
-
-        $this->loadMissing('accessGrants');
-
-        $grants = $this->accessGrants->where(
-            'user_id',
-            $this->user_id
-        );
-
-        if ($grants->isEmpty()) {
-            return [
-                'state' => 'unknown',
-                'label' => 'Izin lama belum terhubung',
-                'until' => null,
-                'reason' => null,
-            ];
-        }
-
-        $active = $grants
-            ->filter(
-                fn ($grant) =>
-                    ! $grant->trashed()
-                    && $grant->expired_at->isFuture()
-            )
-            ->sortByDesc(
-                fn ($grant) => $grant->expired_at->timestamp
-            )
-            ->first();
-
-        if ($active) {
-            return [
-                'state' => 'active',
-                'label' => 'Izin aktif',
-                'until' => $active->expired_at,
-                'reason' => null,
-            ];
-        }
-
-        $expired = $grants
-            ->filter(
-                fn ($grant) => ! $grant->trashed()
-            )
-            ->sortByDesc(
-                fn ($grant) => $grant->expired_at->timestamp
-            )
-            ->first();
-
-        if ($expired) {
-            return [
-                'state' => 'expired',
-                'label' => 'Izin kedaluwarsa',
-                'until' => $expired->expired_at,
-                'reason' => null,
-            ];
-        }
-
-        $revoked = $grants
-            ->sortByDesc(
-                fn ($grant) =>
-                    $grant->deleted_at?->timestamp ?? 0
-            )
-            ->first();
-
-        return [
-            'state' => 'revoked',
-            'label' => 'Izin dicabut',
-            'until' => $revoked->deleted_at,
-            'reason' => $revoked->revocation_reason,
-        ];
     }
 
     public function handler()

@@ -40,9 +40,7 @@ class DashboardAccessController extends Controller
             $query->whereNull('deleted_at')
                 ->where('expired_at', '>', now())
                 ->where(
-                    $tab === 'upload'
-                        ? 'can_upload'
-                        : 'can_read',
+                    $tab === 'upload' ? 'can_upload' : 'can_read',
                     true
                 );
         }
@@ -55,28 +53,14 @@ class DashboardAccessController extends Controller
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
-                $q->whereHas(
-                    'user',
-                    function ($userQuery) use ($search) {
-                        $userQuery
-                            ->where(
-                                'name',
-                                'like',
-                                '%'.$search.'%'
-                            )
-                            ->orWhere(
-                                'email',
-                                'like',
-                                '%'.$search.'%'
-                            );
-                    }
-                );
+                $q->whereHas('user', function ($userQuery) use ($search) {
+                    $userQuery
+                        ->where('name', 'like', '%'.$search.'%')
+                        ->orWhere('email', 'like', '%'.$search.'%');
+                });
 
                 if (ctype_digit($search)) {
-                    $q->orWhere(
-                        'target_angkatan',
-                        (int) $search
-                    );
+                    $q->orWhere('target_angkatan', (int) $search);
                 }
 
                 if (
@@ -119,25 +103,19 @@ class DashboardAccessController extends Controller
 
             $totalSeconds = max(1, $end - $start);
 
-            $stoppedAt = $grant->deleted_at
-                ? min(
-                    now()->timestamp,
-                    $grant->deleted_at->timestamp
-                )
-                : now()->timestamp;
-
-            $elapsedSeconds = max(
-                0,
-                min($end, $stoppedAt) - $start
+            $stoppedAt = min(
+                now()->timestamp,
+                $end,
+                $grant->deleted_at?->timestamp ?? PHP_INT_MAX
             );
+
+            $elapsedSeconds = max(0, $stoppedAt - $start);
 
             $grant->setAttribute(
                 'elapsed_percent',
                 min(
                     100,
-                    round(
-                        $elapsedSeconds / $totalSeconds * 100
-                    )
+                    round($elapsedSeconds / $totalSeconds * 100)
                 )
             );
 
@@ -172,17 +150,11 @@ class DashboardAccessController extends Controller
         );
 
         DB::transaction(function () use ($data, $expires, $id) {
-            $grant = TemporaryPermission::lockForUpdate()
-                ->findOrFail($id);
+            $grant = $this->lockGrant($id);
 
-            $this->assertVersion(
-                $grant,
-                $data['version']
-            );
+            $this->assertVersion($grant, $data['version']);
 
-            if (
-                $grant->expired_at->lessThanOrEqualTo(now())
-            ) {
+            if ($grant->expired_at->isPast()) {
                 throw ValidationException::withMessages([
                     'access' =>
                         'Izin sudah kedaluwarsa. Berikan izin baru '
@@ -197,9 +169,7 @@ class DashboardAccessController extends Controller
                 ]);
             }
 
-            $before = $grant->expired_at->format(
-                'd M Y H:i:s'
-            );
+            $before = $grant->expired_at->format('d M Y H:i:s');
 
             $grant->expired_at = $expires;
             $grant->save();
@@ -210,8 +180,7 @@ class DashboardAccessController extends Controller
                 'ACCESS_EXPIRY_UPDATED',
                 'Izin #'.$grant->id
                     .' diubah dari '.$before
-                    .' menjadi '
-                    .$expires->format('d M Y H:i:s')
+                    .' menjadi '.$expires->format('d M Y H:i:s')
                     .'. Alasan: '.$data['reason'],
                 $grant->document_id
             );
@@ -235,13 +204,9 @@ class DashboardAccessController extends Controller
         ]);
 
         DB::transaction(function () use ($data, $id) {
-            $grant = TemporaryPermission::lockForUpdate()
-                ->findOrFail($id);
+            $grant = $this->lockGrant($id);
 
-            $this->assertVersion(
-                $grant,
-                $data['version']
-            );
+            $this->assertVersion($grant, $data['version']);
 
             $grant->revocation_reason = $data['reason'];
             $grant->save();
@@ -266,46 +231,48 @@ class DashboardAccessController extends Controller
             );
     }
 
-    private function syncRequest(
-        TemporaryPermission $grant
-    ): void {
+    private function lockGrant($id): TemporaryPermission
+    {
+        $requestId = TemporaryPermission::findOrFail($id)
+            ->document_request_id;
+
+        // Urutan penguncian mengikuti proses persetujuan:
+        // permohonan terlebih dahulu, kemudian izin.
+        if ($requestId) {
+            DocumentRequest::withTrashed()
+                ->whereKey($requestId)
+                ->lockForUpdate()
+                ->first();
+        }
+
+        $grant = TemporaryPermission::lockForUpdate()
+            ->findOrFail($id);
+
+        abort_unless(
+            $grant->document_request_id === $requestId,
+            409,
+            'Hubungan izin berubah. Muat ulang halaman.'
+        );
+
+        return $grant;
+    }
+
+    private function syncRequest(TemporaryPermission $grant): void
+    {
         if (! $grant->document_request_id) {
             return;
         }
 
-        $record = DocumentRequest::lockForUpdate()
-            ->find($grant->document_request_id);
-
-        if (
-            ! $record
-            || $record->status !== 'approved'
-            || $record->user_id !== $grant->user_id
-        ) {
-            return;
-        }
-
-        $latestExpiry = TemporaryPermission::where(
-            'document_request_id',
-            $record->id
-        )
-            ->where('user_id', $record->user_id)
-            ->max('expired_at');
-
-        $record->update([
-            'expired_at' => $latestExpiry ?? now(),
-        ]);
+        DocumentRequest::whereKey($grant->document_request_id)
+            ->where('user_id', $grant->user_id)
+            ->first()?->syncAccessExpiry();
     }
 
     private function assertVersion(
         TemporaryPermission $grant,
         string $version
     ): void {
-        if (
-            ! hash_equals(
-                $this->version($grant),
-                $version
-            )
-        ) {
+        if (! hash_equals($this->version($grant), $version)) {
             throw ValidationException::withMessages([
                 'access' =>
                     'Izin ini sudah berubah sejak halaman dibuka. '
@@ -314,9 +281,8 @@ class DashboardAccessController extends Controller
         }
     }
 
-    private function version(
-        TemporaryPermission $grant
-    ): string {
+    private function version(TemporaryPermission $grant): string
+    {
         return hash('sha256', implode('|', [
             $grant->id,
             $grant->getRawOriginal('expired_at'),
