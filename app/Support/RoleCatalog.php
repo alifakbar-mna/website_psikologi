@@ -24,9 +24,22 @@ class RoleCatalog
 
     public function options(): array
     {
-        return $this->roles ??= Schema::hasTable('cms_roles')
+        if ($this->roles !== null) {
+            return $this->roles;
+        }
+
+        $roles = Schema::hasTable('cms_roles')
             ? Role::orderBy('id')->pluck('name', 'slug')->all()
             : config('cms.roles', []);
+
+        foreach ($roles as $slug => $name) {
+            $roles[$slug] = mb_strtoupper(
+                trim((string) $name),
+                'UTF-8'
+            );
+        }
+
+        return $this->roles = $roles;
     }
 
     public function permissions(string $role): array

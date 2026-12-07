@@ -7,8 +7,6 @@
         'upload' => 'Izin upload laporan',
     ];
 
-    // Label ini tetap digunakan untuk riwayat permohonan
-    // yang diajukan melalui katalog.
     $requestLabels = [
         'baca_sistem' => 'Baca seluruh dokumen',
         'baca_dokumen' => 'Baca dokumen tertentu',
@@ -113,10 +111,18 @@
                 $statusLabel = $statusLabels[$req->status]
                     ?? $req->status;
 
+                $access = $req->accessSummary();
+
                 $statusStyle = match ($req->status) {
                     'approved' => 'bg-emerald-50 text-emerald-700',
                     'rejected' => 'bg-rose-50 text-rose-700',
                     default => 'bg-amber-50 text-amber-700',
+                };
+
+                $accessStyle = match ($access['state'] ?? '') {
+                    'active' => 'text-emerald-700',
+                    'revoked' => 'text-rose-700',
+                    default => 'text-slate-500',
                 };
             @endphp
 
@@ -154,6 +160,16 @@
                     </p>
                 @endif
 
+                @if($access)
+                    <p class="text-xs font-semibold {{ $accessStyle }}">
+                        {{ $access['label'] }}
+
+                        @if($access['until'])
+                            · {{ $access['until']->format('d M Y H:i:s') }}
+                        @endif
+                    </p>
+                @endif
+
                 <p class="text-xs text-slate-400">
                     Diajukan {{ $req->created_at->format('d M Y H:i') }}
                 </p>
@@ -173,6 +189,14 @@
 
         $statusLabel = $statusLabels[$req->status]
             ?? $req->status;
+
+        $access = $req->accessSummary();
+
+        $accessStyle = match ($access['state'] ?? '') {
+            'active' => 'text-emerald-700',
+            'revoked' => 'text-rose-700',
+            default => 'text-slate-600',
+        };
     @endphp
 
     <dialog
@@ -192,7 +216,7 @@
                     </h2>
 
                     <p class="text-xs text-slate-500 mt-2">
-                        {{ $statusLabel }}
+                        Keputusan permohonan: {{ $statusLabel }}
                     </p>
                 </div>
 
@@ -237,20 +261,42 @@
                     </div>
                 @endif
 
-                @if($req->expired_at)
+                @if($access)
                     <div>
                         <h3 class="text-xs font-bold text-slate-500">
-                            Batas waktu yang disetujui
+                            Status izin sementara
                         </h3>
 
-                        <p class="text-sm text-slate-600 mt-2">
-                            {{ $req->expired_at->format('d M Y H:i:s') }}
-                            ({{ config('app.timezone') }})
+                        <p class="text-sm font-semibold mt-2 {{ $accessStyle }}">
+                            {{ $access['label'] }}
                         </p>
 
-                        <p class="text-xs text-slate-400 mt-2 leading-5">
-                            Akses dapat berubah jika izin diperbarui
-                            atau dicabut oleh pengelola.
+                        @if($access['until'])
+                            <p class="text-xs text-slate-500 mt-2">
+                                {{ $access['state'] === 'revoked'
+                                    ? 'Dicabut pada'
+                                    : 'Berlaku sampai' }}
+
+                                {{ $access['until']->format('d M Y H:i:s') }}
+                                ({{ config('app.timezone') }}).
+                            </p>
+                        @endif
+
+                        @if($access['reason'])
+                            <p class="text-sm text-rose-700 mt-2 whitespace-pre-wrap break-words">Alasan: {{ $access['reason'] }}</p>
+                        @endif
+
+                        @if($access['state'] === 'unknown')
+                            <p class="text-xs text-slate-400 mt-2">
+                                Permohonan lama ini belum terhubung
+                                dengan catatan izin. Hubungi pengelola
+                                untuk memastikan akses terkini.
+                            </p>
+                        @endif
+
+                        <p class="text-xs text-slate-400 mt-2">
+                            Status ini hanya untuk izin dari permohonan ini.
+                            Izin lain dan pengaturan role tetap berlaku.
                         </p>
                     </div>
                 @endif

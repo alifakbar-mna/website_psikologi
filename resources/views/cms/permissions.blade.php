@@ -9,8 +9,8 @@
             </h1>
 
             <p class="text-xs text-slate-500 mt-2">
-                Izin berlaku untuk seluruh anggota role.
-                Tidak ada pengecualian per akun.
+                Pilih role, lalu atur izin berdasarkan urutan menu sidebar.
+                Huruf dan ikon pada pengaturan sama dengan menu aplikasi.
             </p>
         </div>
 
@@ -67,54 +67,103 @@
             <input type="hidden" name="scope" value="role">
             <input type="hidden" name="role" value="{{ $role }}">
 
-            <div class="grid md:grid-cols-2 gap-3">
-                @foreach(config('cms.permissions') as $key => $label)
-                    @php
-                        $locked = $role === 'admin'
-                            && $key === 'manage_permissions';
+            @foreach(config('navigation', []) as $groupLabel => $items)
+                <section class="space-y-3" aria-label="{{ $groupLabel }}">
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 pt-3">
+                        {{ $groupLabel }}
+                    </h2>
 
-                        $checked = $locked || (
-                            old('role') === $role
-                                ? old('permissions.'.$key) === 'allow'
-                                : ($allowed[$key] ?? false)
-                        );
-                    @endphp
+                    <div class="space-y-3">
+                        @foreach($items as $item)
+                            <section
+                                id="permission-menu-{{ $item['code'] }}"
+                                data-permission-menu="{{ $item['code'] }}"
+                                class="rounded-2xl border border-slate-200 bg-white overflow-hidden"
+                            >
+                                <header class="flex items-center gap-3 bg-slate-50 px-4 py-3">
+                                    <span
+                                        aria-hidden="true"
+                                        class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sage-100 text-xs font-bold text-sage-700"
+                                    >
+                                        {{ $item['code'] }}
+                                    </span>
 
-                    @if($locked)
-                        <input
-                            type="hidden"
-                            name="permissions[{{ $key }}]"
-                            value="allow"
-                        >
-                    @endif
+                                    <i
+                                        data-lucide="{{ $item['icon'] }}"
+                                        class="w-4 h-4 text-sage-600 shrink-0"
+                                    ></i>
 
-                    <label class="flex items-start gap-3 border border-slate-200 rounded-xl p-4 cursor-pointer">
-                        <input
-                            type="checkbox"
-                            name="permissions[{{ $key }}]"
-                            value="allow"
-                            @checked($checked)
-                            @disabled($locked)
-                            class="mt-1 accent-sage-600"
-                        >
+                                    <h3 class="text-sm font-bold text-slate-700">
+                                        {{ $item['label'] }}
+                                    </h3>
+                                </header>
 
-                        <span>
-                            <span class="block text-xs font-bold text-slate-700">
-                                {{ $label }}
-                            </span>
+                                <div class="divide-y divide-slate-100">
+                                    @forelse($item['controls'] as $key)
+                                        @php
+                                            $locked = $role === 'admin'
+                                                && $key === 'manage_permissions';
 
-                            <span class="block text-xs leading-5 text-slate-400 mt-1">
-                                {{ config('cms.permission_descriptions.'.$key) }}
+                                            $checked = $locked || (
+                                                old('role') === $role
+                                                    ? old('permissions.'.$key) === 'allow'
+                                                    : ($allowed[$key] ?? false)
+                                            );
+                                        @endphp
 
-                                @if($locked)
-                                    Izin ini dipertahankan untuk mencegah
-                                    kehilangan akses pengelola.
-                                @endif
-                            </span>
-                        </span>
-                    </label>
-                @endforeach
-            </div>
+                                        @if($locked)
+                                            <input
+                                                type="hidden"
+                                                name="permissions[{{ $key }}]"
+                                                value="allow"
+                                            >
+                                        @endif
+
+                                        <label class="flex items-start gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50">
+                                            <input
+                                                type="checkbox"
+                                                name="permissions[{{ $key }}]"
+                                                value="allow"
+                                                @checked($checked)
+                                                @disabled($locked)
+                                                class="mt-1 accent-sage-600"
+                                            >
+
+                                            <span class="min-w-0">
+                                                <span class="block text-xs font-bold text-slate-700">
+                                                    {{ config('cms.permissions.'.$key) }}
+                                                </span>
+
+                                                <span class="block text-xs leading-5 text-slate-400 mt-1">
+                                                    {{ config('cms.permission_descriptions.'.$key) }}
+                                                </span>
+
+                                                @if($locked)
+                                                    <span class="block text-xs text-sage-700 mt-1">
+                                                        Izin inti Admin tetap aktif agar
+                                                        pengelolaan akses tidak terkunci.
+                                                    </span>
+                                                @endif
+                                            </span>
+                                        </label>
+                                    @empty
+                                        <p class="px-4 py-3 text-xs text-slate-500 leading-6">
+                                            Mengikuti izin
+                                            <a
+                                                href="#permission-menu-{{ $item['follows'] }}"
+                                                class="font-bold text-sage-700 underline"
+                                            >
+                                                {{ $item['follows'] }} · Upload Laporan
+                                            </a>.
+                                            Tidak perlu dicentang terpisah.
+                                        </p>
+                                    @endforelse
+                                </div>
+                            </section>
+                        @endforeach
+                    </div>
+                </section>
+            @endforeach
 
             <button
                 type="submit"
@@ -214,9 +263,7 @@
             </form>
 
             <section class="border-t pt-4 space-y-2">
-                <h3 class="font-bold text-sm">
-                    Role aktif
-                </h3>
+                <h3 class="font-bold text-sm">Role aktif</h3>
 
                 @foreach($roles as $item)
                     <div class="border rounded-xl p-3 flex justify-between items-start gap-3">

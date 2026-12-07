@@ -2,360 +2,338 @@
 
 namespace App\Services;
 
-use App\Jobs\CmsNotification;
-use App\Jobs\SendReviewDecision;
-use App\Models\ActivityLog;
-use App\Models\SetupCleaningBatch;
 use App\Models\User;
+use App\Support\RoleCatalog;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class SetupCleaning
 {
-    public const LABELS = [
-        'documents' => 'Laporan (PDF tetap disimpan)',
-        'document_requests' => 'Permohonan akses',
-        'temporary_permissions' => 'Izin sementara',
+    public const TABLES = [
+        'jobs' => 'Antrean pekerjaan/email',
+        'failed_jobs' => 'Antrean gagal',
+        'job_batches' => 'Batch pekerjaan',
+        'setup_cleaning_batches' => 'Arsip dan riwayat cleaning lama',
+        'temporary_permissions' => 'Seluruh izin sementara',
+        'document_requests' => 'Seluruh permohonan akses',
         'bookmarks' => 'Simpanan',
         'likes' => 'Like',
         'activity_logs' => 'Log aktivitas',
         'account_requests' => 'Permohonan akun',
-        'users' => 'Anggota selain admin',
-        'categories' => 'Kategori',
-        'user_permissions' => 'Pengecualian akun terkait',
+        'user_permissions' => 'Pengecualian izin akun lama',
+        'role_permissions' => 'Pengaturan izin role',
+        'documents' => 'Laporan aktif dan arsip',
+        'categories' => 'Kategori aktif dan arsip',
+        'notifications' => 'Notifikasi database',
+        'password_reset_tokens' => 'Token reset akun',
+        'sessions' => 'Sesi login lama',
+        'cache' => 'Cache database',
+        'cache_locks' => 'Lock cache database',
+        'users' => 'Semua akun selain akunmu',
+        'cms_roles' => 'Role direset menjadi empat role bawaan',
     ];
 
-    public function plan(array $groups, User $actor): array
+    public function summary(User $actor): array
     {
-        $items = [];
+        $this->guard($actor);
 
-        foreach (self::LABELS as $table => $label) {
-            $query = DB::table($table)->whereNull('deleted_at');
+        $tables = [];
 
-            if ($table === 'users') {
-                $query->whereNotIn(
-                    'role',
-                    ['admin', 'setup_admin', 'setup_disabled']
-                )->where('id', '!=', $actor->id);
+        foreach (self::TABLES as $table => $label) {
+            if (! Schema::hasTable($table)) {
+                continue;
             }
 
-            $items[$table] = in_array($table, $groups, true)
-                ? $query->orderBy('id')->pluck('id')->all()
-                : [];
+            $query = DB::table($table);
+
+            if ($table === 'users') {
+                $query->where('id', '!=', $actor->id);
+            }
+
+            $tables[] = [
+                'label' => $label,
+                'count' => $query->count(),
+            ];
         }
 
-        $items['documents'] = $this->merge(
-            $items['documents'],
-            DB::table('documents')
-                ->whereNull('deleted_at')
-                ->whereIn('category_id', $items['categories'])
-                ->pluck('id')
-                ->all()
+        $files = [];
+
+        foreach ($this->files() as $path => $label) {
+            $files[$label] = ($files[$label] ?? 0) + 1;
+        }
+
+        return [
+            'tables' => $tables,
+            'files' => $files,
+        ];
+    }
+
+    public function clean(User $actor): void
+    {
+        $this->guard($actor);
+
+        if (
+            ! app()->isDownForMaintenance()
+            || config('app.maintenance.driver', 'file') !== 'file'
+        ) {
+            throw ValidationException::withMessages([
+                'cleaning' => 'Jalankan php artisan down sebelum hard cleaning. '
+                    .'Maintenance harus memakai driver file.',
+            ]);
+        }
+
+        if (
+            ! in_array(
+                config('queue.default'),
+                ['database', 'sync', 'null'],
+                true
+            )
+        ) {
+            throw ValidationException::withMessages([
+                'cleaning' => 'Antrean eksternal belum didukung. '
+                    .'Gunakan antrean database sebelum cleaning.',
+            ]);
+        }
+
+        $sessionDriver = config('session.driver');
+
+        $cacheDriver = config(
+            'cache.stores.'.config('cache.default').'.driver'
         );
+
+        if (
+            ! in_array(
+                $sessionDriver,
+                ['database', 'file', 'array'],
+                true
+            )
+            || ! in_array(
+                $cacheDriver,
+                ['database', 'file', 'array'],
+                true
+            )
+        ) {
+            throw ValidationException::withMessages([
+                'cleaning' => 'Hard cleaning ini mendukung session/cache '
+                    .'database, file, atau array. '
+                    .'Backend lain harus dibersihkan terpisah.',
+            ]);
+        }
 
         foreach ([
-            'document_requests',
-            'temporary_permissions',
-            'bookmarks',
-            'likes',
-        ] as $table) {
-            $related = DB::table($table)
-                ->whereNull('deleted_at')
-                ->where(function ($query) use ($items) {
-                    $query->whereIn(
-                        'document_id',
-                        $items['documents']
-                    )->orWhereIn(
-                        'user_id',
-                        $items['users']
-                    );
-                })
-                ->pluck('id')
-                ->all();
-
-            $items[$table] = $this->merge(
-                $items[$table],
-                $related
-            );
-        }
-
-        $items['user_permissions'] = DB::table('user_permissions')
-            ->whereNull('deleted_at')
-            ->whereIn('user_id', $items['users'])
-            ->pluck('id')
-            ->all();
-
-        return $items;
-    }
-
-    public function archive(
-        SetupCleaningBatch $batch,
-        User $actor
-    ): void {
-        abort_unless(
-            $batch->status === 'preview'
-                && $batch->user_id === $actor->id,
-            409,
-            'Pratinjau tidak tersedia atau sudah diproses.'
-        );
-
-        abort_if(
-            now()->greaterThan($batch->expires_at),
-            422,
-            'Pratinjau kedaluwarsa. Buat pratinjau baru.'
-        );
-
-        $items = $batch->items;
-
-        $hasNewDocuments = DB::table('documents')
-            ->whereNull('deleted_at')
-            ->whereIn('category_id', $items['categories'])
-            ->whereNotIn('id', $items['documents'])
-            ->exists();
-
-        if ($hasNewDocuments) {
-            throw ValidationException::withMessages([
-                'groups' =>
-                    'Ada laporan baru dalam kategori tersebut. '
-                    .'Buat pratinjau baru.',
-            ]);
-        }
-
-        $items['_cancelled_review_jobs'] =
-            $this->pendingReviewJobs($items);
-
-        $counts = [];
-        $stamp = now();
-
-        foreach (self::LABELS as $table => $label) {
-            $query = DB::table($table)
-                ->whereIn('id', $items[$table])
-                ->whereNull('deleted_at');
-
-            if ($table === 'users') {
-                $query->whereNotIn(
-                    'role',
-                    ['admin', 'setup_admin', 'setup_disabled']
-                )->where('id', '!=', $actor->id);
-            }
-
-            $counts[$table] = $query->update([
-                'deleted_at' => $stamp,
-                'deleted_batch_id' => $batch->id,
-            ]);
-        }
-
-        $batch->update([
-            'status' => 'archived',
-            'counts' => $counts,
-            'items' => $items,
-        ]);
-
-        ActivityLog::record(
-            'SETUP_ARCHIVE',
-            'Cleaning arsip batch '.$batch->id
-        );
-    }
-
-    public function restore(SetupCleaningBatch $batch): void
-    {
-        abort_unless(
-            $batch->status === 'archived',
-            409,
-            'Batch ini tidak sedang diarsipkan.'
-        );
-
-        $relations = [
-            'documents' => [
-                'category_id' => 'categories',
-            ],
-
-            'document_requests' => [
-                'user_id' => 'users',
-                'document_id' => 'documents',
-            ],
-
-            'temporary_permissions' => [
-                'user_id' => 'users',
-                'document_id' => 'documents',
-            ],
-
-            'bookmarks' => [
-                'user_id' => 'users',
-                'document_id' => 'documents',
-            ],
-
-            'likes' => [
-                'user_id' => 'users',
-                'document_id' => 'documents',
-            ],
-        ];
-
-        foreach ($relations as $table => $parents) {
-            foreach ($parents as $column => $parent) {
-                $parentIds = DB::table($table)
-                    ->where('deleted_batch_id', $batch->id)
-                    ->whereNotNull('deleted_at')
-                    ->pluck($column);
-
-                $blocked = DB::table($parent)
-                    ->whereIn('id', $parentIds)
-                    ->whereNotNull('deleted_at')
-                    ->where(function ($query) use ($batch) {
-                        $query->whereNull('deleted_batch_id')
-                            ->orWhere(
-                                'deleted_batch_id',
-                                '!=',
-                                $batch->id
-                            );
-                    })
-                    ->exists();
-
-                if ($blocked) {
-                    throw ValidationException::withMessages([
-                        'restore' =>
-                            'Data induk masih diarsipkan oleh tindakan lain. '
-                            .'Pulihkan data induk terlebih dahulu.',
-                    ]);
-                }
-            }
-        }
-
-        foreach (array_keys(self::LABELS) as $table) {
-            DB::table($table)
-                ->where('deleted_batch_id', $batch->id)
-                ->whereNotNull('deleted_at')
-                ->update([
-                    'deleted_at' => null,
-                    'deleted_batch_id' => null,
-                ]);
-        }
-
-        $batch->update([
-            'status' => 'restored',
-            'restored_at' => now(),
-        ]);
-
-        ActivityLog::record(
-            'SETUP_RESTORE',
-            'Pemulihan arsip batch '.$batch->id
-        );
-    }
-
-    private function pendingReviewJobs(array $items): array
-    {
-        $emails = DB::table('users')
-            ->whereIn('id', $items['users'])
-            ->pluck('email')
-            ->all();
-
-        $reports = DB::table('documents')
-            ->join(
-                'users',
-                'users.id',
-                '=',
-                'documents.uploaded_by'
-            )
-            ->whereIn('documents.id', $items['documents'])
-            ->get([
-                'documents.title',
-                'users.email',
-            ]);
-
-        $jobs = DB::table('jobs')
-            ->where(function ($query) {
-                $query->where(
-                    'payload',
-                    'like',
-                    '%SendReviewDecision%'
-                )->orWhere(
-                    'payload',
-                    'like',
-                    '%CmsNotification%'
-                );
-            })
-            ->get(['id', 'payload']);
-
-        $ids = [];
-
-        foreach ($jobs as $job) {
-            $payload = json_decode($job->payload, true);
-            $serialized = $payload['data']['command'] ?? null;
-
-            if (! is_string($serialized)) {
-                continue;
-            }
-
-            try {
-                $command = @unserialize(
-                    $serialized,
-                    [
-                        'allowed_classes' => [
-                            SendReviewDecision::class,
-                            CmsNotification::class,
-                        ],
-                    ]
-                );
-            } catch (\Throwable) {
-                continue;
-            }
-
-            if ($command instanceof CmsNotification) {
-                $table = match ($command->kind) {
-                    'request_received',
-                    'request_decision' => 'document_requests',
-
-                    'report_received' => 'documents',
-                    'grant_issued' => 'temporary_permissions',
-
-                    default => null,
-                };
-
-                $relatedRecipient = in_array(
-                    $command->recipientId,
-                    $items['users']
-                );
-
-                $relatedEntity = $table
-                    && in_array(
-                        $command->entityId,
-                        $items[$table]
-                    );
-
-                if ($relatedRecipient || $relatedEntity) {
-                    $ids[] = (int) $job->id;
-                }
-
-                continue;
-            }
-
-            if (! $command instanceof SendReviewDecision) {
-                continue;
-            }
-
-            $relatedReport = $reports->contains(
-                fn ($report) =>
-                    $report->email === $command->email
-                    && $report->title === $command->title
-            );
+            'session.connection',
+            'cache.stores.database.connection',
+            'queue.connections.database.connection',
+            'queue.failed.database',
+        ] as $key) {
+            $connection = config($key);
 
             if (
-                in_array($command->email, $emails, true)
-                || $relatedReport
+                $connection
+                && $connection !== config('database.default')
             ) {
-                $ids[] = (int) $job->id;
+                throw ValidationException::withMessages([
+                    'cleaning' => 'Koneksi '.$key
+                        .' berbeda dari database aplikasi. '
+                        .'Samakan konfigurasi sebelum cleaning.',
+                ]);
             }
         }
 
-        return $ids;
+        if (
+            Schema::hasTable('jobs')
+            && DB::table('jobs')
+                ->whereNotNull('reserved_at')
+                ->exists()
+        ) {
+            throw ValidationException::withMessages([
+                'cleaning' => 'Masih ada job yang ditandai sedang diproses. '
+                    .'Hentikan worker dan selesaikan job tersebut '
+                    .'sebelum cleaning.',
+            ]);
+        }
+
+        $files = $this->files();
+
+        foreach (array_keys($files) as $path) {
+            if (! is_writable(dirname($path))) {
+                throw ValidationException::withMessages([
+                    'cleaning' => 'Folder tidak dapat ditulis: '
+                        .dirname($path),
+                ]);
+            }
+        }
+
+        File::ensureDirectoryExists(
+            storage_path('framework'),
+            0755,
+            true
+        );
+
+        $lock = fopen(
+            storage_path('framework/cms-hard-clean.lock'),
+            'c+'
+        );
+
+        if (! $lock || ! flock($lock, LOCK_EX | LOCK_NB)) {
+            if (is_resource($lock)) {
+                fclose($lock);
+            }
+
+            throw ValidationException::withMessages([
+                'cleaning' => 'Cleaning lain sedang berjalan. '
+                    .'Tunggu sampai selesai.',
+            ]);
+        }
+
+        try {
+            DB::transaction(function () use ($actor) {
+                $current = User::lockForUpdate()
+                    ->findOrFail($actor->id);
+
+                abort_unless($current->isSetupAdmin(), 404);
+
+                foreach (array_keys(self::TABLES) as $table) {
+                    if (! Schema::hasTable($table)) {
+                        continue;
+                    }
+
+                    $query = DB::table($table);
+
+                    if ($table === 'users') {
+                        $query->where('id', '!=', $actor->id);
+                    }
+
+                    // Query Builder menghapus permanen,
+                    // termasuk baris yang sudah soft delete.
+                    $query->delete();
+                }
+
+                foreach ([
+                    'admin' => 'ADMIN',
+                    'dosen' => 'DOSEN',
+                    'asdos' => 'ASDOS',
+                    'mahasiswa' => 'MAHASISWA',
+                    'laboran' => 'LABORAN',
+                ] as $slug => $name) {
+                    DB::table('cms_roles')->insert([
+                        'slug' => $slug,
+                        'name' => $name,
+                        'is_protected' => in_array(
+                            $slug,
+                            ['admin', 'mahasiswa'],
+                            true
+                        ),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }, 3);
+
+            // Database dan filesystem tidak berbagi transaksi.
+            // Jika penghapusan file gagal, cleaning bisa diulang.
+            foreach (array_keys($files) as $path) {
+                if (
+                    (is_file($path) || is_link($path))
+                    && ! File::delete($path)
+                ) {
+                    throw new RuntimeException(
+                        'Data database sudah dibersihkan, '
+                        .'tetapi file gagal dihapus: '.$path
+                    );
+                }
+            }
+
+            app(RoleCatalog::class)->refresh();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
-    private function merge(array $left, array $right): array
+    private function guard(User $actor): void
     {
-        return array_values(
-            array_unique(
-                array_merge($left, $right)
-            )
+        abort_unless(
+            User::find($actor->id)?->isSetupAdmin(),
+            404
         );
+    }
+
+    private function files(): array
+    {
+        $directories = [
+            'PDF private' => \Illuminate\Support\Facades\Storage::disk('local')
+                ->path('reports'),
+
+            'PDF watermark sementara' => \Illuminate\Support\Facades\Storage::disk('local')
+                ->path('pdf-view'),
+
+            'PDF resources lama' => resource_path('pdf'),
+
+            'PDF public lama' => storage_path('app/public/reports'),
+
+            'Log aplikasi' => storage_path('logs'),
+
+            'File sesi lama' => config(
+                'session.files',
+                storage_path('framework/sessions')
+            ),
+
+            'Cache file' => config(
+                'cache.stores.file.path',
+                storage_path('framework/cache/data')
+            ),
+
+            'Cache tampilan' => config(
+                'view.compiled',
+                storage_path('framework/views')
+            ),
+        ];
+
+        $files = [];
+
+        foreach ($directories as $label => $directory) {
+            if (
+                ! is_string($directory)
+                || ! is_dir($directory)
+            ) {
+                continue;
+            }
+
+            if (is_link($directory)) {
+                throw new RuntimeException(
+                    'Folder cleaning tidak boleh berupa symlink.'
+                );
+            }
+
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator(
+                    $directory,
+                    \FilesystemIterator::SKIP_DOTS
+                ),
+                \RecursiveIteratorIterator::SELF_FIRST
+            );
+
+            foreach ($iterator as $file) {
+                if ($file->isLink()) {
+                    throw new RuntimeException(
+                        'Symlink ditemukan pada folder cleaning. '
+                        .'Hapus tautannya terlebih dahulu.'
+                    );
+                }
+
+                if (
+                    $file->isFile()
+                    && $file->getFilename() !== '.gitignore'
+                ) {
+                    $files[$file->getPathname()] = $label;
+                }
+            }
+        }
+
+        return $files;
     }
 }

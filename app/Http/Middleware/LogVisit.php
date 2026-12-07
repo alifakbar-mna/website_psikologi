@@ -10,6 +10,10 @@ class LogVisit
 {
     public function handle(Request $request, Closure $next)
     {
+        if ($request->routeIs('setup.*')) {
+            return $next($request);
+        }
+
         $response = $next($request);
 
         $isLoggedIn = $request->user() !== null;
@@ -32,7 +36,8 @@ class LogVisit
         ) {
             $sessionKey = 'cms_visit_'.$request->user()->id;
 
-            $hasPreviousVisit = $request->session()->has($sessionKey);
+            $hasPreviousVisit = $request->session()
+                ->has($sessionKey);
 
             $isNewVisit = ! $hasPreviousVisit
                 || $request->session()->get($sessionKey)

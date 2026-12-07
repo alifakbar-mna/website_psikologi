@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Support\RoleCatalog;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use ZipArchive;
 
 class MemberWorkbook
@@ -22,22 +24,22 @@ class MemberWorkbook
             stripos($text, '<!DOCTYPE') !== false
             || stripos($text, '<!ENTITY') !== false
         ) {
-            throw new \RuntimeException(
+            throw new RuntimeException(
                 'XML tidak diperbolehkan.'
             );
         }
 
         $document = new DOMDocument;
 
-        $previousSetting = libxml_use_internal_errors(true);
+        $previous = libxml_use_internal_errors(true);
 
         try {
             if (! $document->loadXML($text, LIBXML_NONET)) {
-                throw new \RuntimeException('XML rusak.');
+                throw new RuntimeException('XML rusak.');
             }
         } finally {
             libxml_clear_errors();
-            libxml_use_internal_errors($previousSetting);
+            libxml_use_internal_errors($previous);
         }
 
         $xpath = new DOMXPath($document);
@@ -48,6 +50,37 @@ class MemberWorkbook
         );
 
         return $xpath;
+    }
+
+    private function escape(string $value): string
+    {
+        return htmlspecialchars(
+            $value,
+            ENT_QUOTES | ENT_XML1,
+            'UTF-8'
+        );
+    }
+
+    private function validHeaders(array $headers): bool
+    {
+        if (count($headers) !== 4) {
+            return false;
+        }
+
+        // Menerima "Role" dari template lama dan
+        // "Role (ADMIN, DOSEN, ...)" dari template baru.
+        if (
+            preg_match(
+                '/^Role(?:\s*\([A-Z0-9_,\s]+\))?$/i',
+                $headers[2]
+            ) !== 1
+        ) {
+            return false;
+        }
+
+        $headers[2] = 'Role';
+
+        return $headers === self::HEADERS;
     }
 
     public function read(string $path): array
@@ -61,21 +94,27 @@ class MemberWorkbook
         }
 
         try {
-            $totalSize = 0;
-
             if ($zip->numFiles > 200) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Terlalu banyak bagian file.'
                 );
             }
 
-            for ($index = 0; $index < $zip->numFiles; $index++) {
-                $fileInfo = $zip->statIndex($index);
+            $totalSize = 0;
 
-                $totalSize += $fileInfo['size'];
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $info = $zip->statIndex($index);
+
+                if ($info === false) {
+                    throw new RuntimeException(
+                        'Bagian file Excel tidak dapat dibaca.'
+                    );
+                }
+
+                $totalSize += $info['size'];
 
                 if ($totalSize > 20 * 1024 * 1024) {
-                    throw new \RuntimeException(
+                    throw new RuntimeException(
                         'Isi file terlalu besar.'
                     );
                 }
@@ -112,7 +151,7 @@ class MemberWorkbook
                 ->item(0);
 
             if (! $firstSheet) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Sheet tidak ditemukan.'
                 );
             }
@@ -130,11 +169,11 @@ class MemberWorkbook
 
             $target = null;
 
-            $relationships = $relationshipXPath->query(
-                '//*[local-name()="Relationship"]'
-            );
-
-            foreach ($relationships as $relationship) {
+            foreach (
+                $relationshipXPath->query(
+                    '//*[local-name()="Relationship"]'
+                ) as $relationship
+            ) {
                 if (
                     $relationship->getAttribute('Id')
                         === $relationshipId
@@ -152,7 +191,7 @@ class MemberWorkbook
                 || str_contains($target, '..')
                 || str_contains($target, ':')
             ) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Sheet tidak valid.'
                 );
             }
@@ -170,29 +209,21 @@ class MemberWorkbook
             foreach (
                 $sheetXPath->query('//s:sheetData/s:row') as $row
             ) {
-                if (count($rows) > 1000) {
-                    throw new \RuntimeException(
-                        'Maksimal 1000 anggota.'
-                    );
-                }
-
                 $values = ['', '', '', ''];
 
                 foreach (
                     $sheetXPath->query('s:c', $row) as $cell
                 ) {
                     if ($sheetXPath->query('s:f', $cell)->length) {
-                        throw new \RuntimeException(
+                        throw new RuntimeException(
                             'Gunakan nilai teks/angka, bukan formula.'
                         );
                     }
 
-                    $reference = $cell->getAttribute('r');
-
                     if (
                         ! preg_match(
                             '/^([A-Z]+)[0-9]+$/',
-                            $reference,
+                            $cell->getAttribute('r'),
                             $matches
                         )
                     ) {
@@ -231,7 +262,7 @@ class MemberWorkbook
                         )
                     ) {
                         if (trim($value) !== '') {
-                            throw new \RuntimeException(
+                            throw new RuntimeException(
                                 'Gunakan tepat empat kolom template.'
                             );
                         }
@@ -242,34 +273,38 @@ class MemberWorkbook
                     $values[ord($column) - 65] = trim($value);
                 }
 
-                if (implode('', $values) !== '') {
-                    $rows[] = [
-                        'line' => (int) $row->getAttribute('r'),
-                        'values' => $values,
-                    ];
+                if (implode('', $values) === '') {
+                    continue;
+                }
+
+                $rows[] = [
+                    'line' => (int) $row->getAttribute('r'),
+                    'values' => $values,
+                ];
+
+                // Satu header dan maksimal 1000 anggota.
+                if (count($rows) > 1001) {
+                    throw new RuntimeException(
+                        'Maksimal 1000 anggota.'
+                    );
                 }
             }
 
             if (
                 ! $rows
-                || $rows[0]['values'] !== self::HEADERS
+                || ! $this->validHeaders($rows[0]['values'])
             ) {
-                throw new \RuntimeException(
-                    'Header harus: '.implode(', ', self::HEADERS)
+                throw new RuntimeException(
+                    'Gunakan header Nama Lengkap, Email Google, '
+                        .'Role atau Role (daftar pilihan), dan Angkatan.'
                 );
             }
 
             array_shift($rows);
 
             if (! $rows) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Belum ada anggota pada file.'
-                );
-            }
-
-            if (count($rows) > 1000) {
-                throw new \RuntimeException(
-                    'Maksimal 1000 anggota.'
                 );
             }
 
@@ -286,76 +321,126 @@ class MemberWorkbook
 
     public function template(): string
     {
-        $path = tempnam(
-            sys_get_temp_dir(),
-            'cms-xlsx-'
+        $roles = array_keys(
+            app(RoleCatalog::class)->options()
         );
 
-        $zip = new ZipArchive;
+        $roles = array_values(
+            array_filter(
+                $roles,
+                fn ($role) => ! in_array(
+                    $role,
+                    ['setup_admin', 'setup_disabled'],
+                    true
+                )
+            )
+        );
 
-        $zip->open($path, ZipArchive::OVERWRITE);
+        $choices = array_map(
+            fn ($role) => mb_strtoupper($role, 'UTF-8'),
+            $roles
+        );
 
-        $zip->addFromString(
-            '[Content_Types].xml',
-            '<?xml version="1.0"?>'
+        $headers = self::HEADERS;
+
+        $headers[2] = $choices
+            ? 'Role ('.implode(', ', $choices).')'
+            : 'Role';
+
+        $cells = '';
+
+        foreach ($headers as $index => $header) {
+            $column = chr(65 + $index);
+
+            $cells .= '<c r="'.$column.'1" t="inlineStr">'
+                .'<is><t>'.$this->escape($header).'</t></is>'
+                .'</c>';
+        }
+
+        $entries = [
+            '[Content_Types].xml' =>
+                '<?xml version="1.0" encoding="UTF-8"?>'
                 .'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                 .'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                 .'<Default Extension="xml" ContentType="application/xml"/>'
                 .'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
                 .'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
-                .'</Types>'
-        );
+                .'</Types>',
 
-        $zip->addFromString(
-            '_rels/.rels',
-            '<?xml version="1.0"?>'
+            '_rels/.rels' =>
+                '<?xml version="1.0" encoding="UTF-8"?>'
                 .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                 .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
-                .'</Relationships>'
-        );
+                .'</Relationships>',
 
-        $zip->addFromString(
-            'xl/workbook.xml',
-            '<?xml version="1.0"?>'
+            'xl/workbook.xml' =>
+                '<?xml version="1.0" encoding="UTF-8"?>'
                 .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
                 .'<sheets>'
                 .'<sheet name="Anggota" sheetId="1" r:id="rId1"/>'
                 .'</sheets>'
-                .'</workbook>'
-        );
+                .'</workbook>',
 
-        $zip->addFromString(
-            'xl/_rels/workbook.xml.rels',
-            '<?xml version="1.0"?>'
+            'xl/_rels/workbook.xml.rels' =>
+                '<?xml version="1.0" encoding="UTF-8"?>'
                 .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                 .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
-                .'</Relationships>'
-        );
+                .'</Relationships>',
 
-        $cells = '';
-
-        foreach (self::HEADERS as $index => $header) {
-            $column = chr(65 + $index);
-
-            $cells .= '<c r="'.$column.'1" t="inlineStr">'
-                .'<is><t>'.$header.'</t></is>'
-                .'</c>';
-        }
-
-        $zip->addFromString(
-            'xl/worksheets/sheet1.xml',
-            '<?xml version="1.0"?>'
+            'xl/worksheets/sheet1.xml' =>
+                '<?xml version="1.0" encoding="UTF-8"?>'
                 .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                 .'<cols>'
-                .'<col min="1" max="4" width="28" customWidth="1"/>'
+                .'<col min="1" max="2" width="32" customWidth="1"/>'
+                .'<col min="3" max="3" width="85" customWidth="1"/>'
+                .'<col min="4" max="4" width="16" customWidth="1"/>'
                 .'</cols>'
                 .'<sheetData>'
                 .'<row r="1">'.$cells.'</row>'
                 .'</sheetData>'
-                .'</worksheet>'
-        );
+                .'</worksheet>',
+        ];
 
-        $zip->close();
+        $path = tempnam(sys_get_temp_dir(), 'cms-xlsx-');
+
+        if ($path === false) {
+            throw new RuntimeException(
+                'File template sementara tidak dapat dibuat.'
+            );
+        }
+
+        $zip = new ZipArchive;
+
+        if ($zip->open($path, ZipArchive::OVERWRITE) !== true) {
+            @unlink($path);
+
+            throw new RuntimeException(
+                'Template Excel tidak dapat dibuat.'
+            );
+        }
+
+        try {
+            foreach ($entries as $name => $content) {
+                if (! $zip->addFromString($name, $content)) {
+                    throw new RuntimeException(
+                        'Gagal menulis template Excel.'
+                    );
+                }
+            }
+        } catch (\Throwable $exception) {
+            $zip->close();
+            @unlink($path);
+
+            throw $exception;
+        }
+
+        if (! $zip->close()) {
+            @unlink($path);
+
+            throw new RuntimeException(
+                'Template Excel tidak dapat diselesaikan.'
+            );
+        }
 
         return $path;
     }

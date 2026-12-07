@@ -21,6 +21,13 @@ return Application::configure(
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->preventRequestsDuringMaintenance(
+            except: [
+                'setup',
+                'setup/*',
+            ]
+        );
+
         $middleware->web(append: [
             LoadRoleCatalog::class,
             LogVisit::class,

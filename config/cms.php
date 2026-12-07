@@ -4,10 +4,11 @@ return [
     'notify_email' => (bool) env('CMS_EMAIL_NOTIFICATIONS', true),
 
     'roles' => [
-        'admin' => 'Admin',
-        'dosen' => 'Dosen',
+        'admin' => 'ADMIN',
+        'dosen' => 'DOSEN',
         'asdos' => 'ASDOS',
-        'mahasiswa' => 'Mahasiswa',
+        'mahasiswa' => 'MAHASISWA',
+        'laboran' => 'LABORAN',
     ],
 
     'permissions' => [

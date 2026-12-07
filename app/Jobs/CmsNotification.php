@@ -8,6 +8,7 @@ use App\Models\DocumentRequest;
 use App\Models\SetupCleaningBatch;
 use App\Models\TemporaryPermission;
 use App\Models\User;
+use App\Support\RoleCatalog;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Mail;
@@ -52,6 +53,8 @@ class CmsNotification implements ShouldQueue
         ) {
             return;
         }
+
+        app(RoleCatalog::class)->refresh();
 
         $user = User::find($this->recipientId);
 
@@ -119,9 +122,30 @@ class CmsNotification implements ShouldQueue
                             : 'ditolak.'
                     );
 
-                if ($record->expired_at) {
+                if ($record->status === 'approved') {
+                    $grant = $user->activePermissions()
+                        ->where(
+                            'document_request_id',
+                            $record->id
+                        )
+                        ->where(
+                            $record->request_type === 'upload'
+                                ? 'can_upload'
+                                : 'can_read',
+                            true
+                        )
+                        ->orderByDesc('expired_at')
+                        ->first();
+
+                    if (
+                        ! $grant
+                        || ! $this->usable($grant, $user)
+                    ) {
+                        return;
+                    }
+
                     $body .= "\nBerlaku sampai "
-                        .$record->expired_at->format('d M Y H:i:s')
+                        .$grant->expired_at->format('d M Y H:i:s')
                         .' ('.config('app.timezone').').';
                 }
 
@@ -162,10 +186,7 @@ class CmsNotification implements ShouldQueue
                 return;
             }
 
-            if (
-                ($record->can_read && ! $user->permits('read'))
-                || ($record->can_upload && ! $user->permits('upload'))
-            ) {
+            if (! $this->usable($record, $user)) {
                 return;
             }
 
@@ -194,5 +215,33 @@ class CmsNotification implements ShouldQueue
                 $url
             )
         );
+    }
+
+    private function usable(
+        TemporaryPermission $grant,
+        User $user
+    ): bool {
+        if (
+            $grant->can_read
+            && ! $user->permits('read')
+        ) {
+            return false;
+        }
+
+        if (
+            $grant->can_upload
+            && ! $user->permits('upload')
+        ) {
+            return false;
+        }
+
+        if (
+            $grant->document_id
+            && ! $grant->document?->isPublished()
+        ) {
+            return false;
+        }
+
+        return true;
     }
 }

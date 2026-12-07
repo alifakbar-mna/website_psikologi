@@ -25,3 +25,7 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# PDF laporan tidak disimpan di Git
+/resources/pdf/
+/storage/app/private/reports/

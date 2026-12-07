@@ -72,7 +72,6 @@ class ReportController extends Controller
     public function edit($id)
     {
         $document = Document::findOrFail($id);
-
         $user = auth()->user();
 
         $manager = $user->permits('manage_documents');
@@ -98,7 +97,6 @@ class ReportController extends Controller
     public function update(Request $request, $id)
     {
         $document = Document::findOrFail($id);
-
         $user = $request->user();
 
         $manager = $user->permits('manage_documents');
@@ -112,13 +110,7 @@ class ReportController extends Controller
             403
         );
 
-        /*
-         * Permintaan revisi mengizinkan perbaikan laporan tersebut,
-         * meskipun izin upload sementara awal sudah kedaluwarsa.
-         * Fitur upload pada akun tetap harus diizinkan.
-         */
         $rules = DocumentController::rules(false);
-
         $rules['revision'] = 'required|integer|min:1';
 
         if ($manager) {
@@ -184,7 +176,8 @@ class ReportController extends Controller
                     $data['review_status'] = 'pending';
                 }
 
-                $data['revision'] = $lockedDocument->revision + 1;
+                $data['revision'] =
+                    $lockedDocument->revision + 1;
 
                 $lockedDocument->update($data);
 
@@ -211,7 +204,8 @@ class ReportController extends Controller
             return back()
                 ->withInput()
                 ->withErrors([
-                    'pdf_file' => 'Perubahan gagal disimpan. '
+                    'pdf_file' =>
+                        'Perubahan gagal disimpan. '
                         .'Pilih ulang PDF jika mengganti file, '
                         .'lalu coba lagi.',
                 ]);
@@ -244,7 +238,8 @@ class ReportController extends Controller
     public function decide(Request $request, $id)
     {
         $data = $request->validate([
-            'decision' => 'required|in:approved,needs_revision,rejected',
+            'decision' =>
+                'required|in:approved,needs_revision,rejected',
 
             'note' => [
                 'nullable',
@@ -272,7 +267,8 @@ class ReportController extends Controller
 
             abort_unless(
                 $document->review_status === 'pending'
-                    && $document->revision === (int) $data['revision'],
+                    && $document->revision
+                        === (int) $data['revision'],
                 409,
                 'Laporan sudah berubah atau diproses. Muat ulang.'
             );
@@ -291,23 +287,33 @@ class ReportController extends Controller
                 $document->id
             );
 
-            /*
-             * Job email dimasukkan ke database queue
-             * dalam transaksi yang sama dengan keputusan review.
-             */
-            SendReviewDecision::dispatch(
-                $document->uploader->email,
-                $document->title,
-                $document->reviewLabel(),
-                $document->review_note
-            )
-                ->onConnection('database')
-                ->beforeCommit();
+            if (config('cms.notify_email', true)) {
+                $decisionLogId = ActivityLog::where(
+                    'document_id',
+                    $document->id
+                )
+                    ->where('action', 'REVIEW_UPLOAD')
+                    ->max('id');
+
+                SendReviewDecision::dispatch(
+                    $document->uploader->email,
+                    $document->title,
+                    $document->reviewLabel(),
+                    $document->review_note,
+                    $document->id,
+                    $document->uploaded_by,
+                    (int) $decisionLogId
+                )
+                    ->onConnection('database')
+                    ->beforeCommit();
+            }
         });
 
         return back()->with(
             'success',
-            'Keputusan tersimpan. Pemberitahuan email masuk antrean.'
+            config('cms.notify_email', true)
+                ? 'Keputusan tersimpan. Pemberitahuan email masuk antrean.'
+                : 'Keputusan tersimpan.'
         );
     }
 }

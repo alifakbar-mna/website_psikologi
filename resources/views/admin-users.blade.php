@@ -6,7 +6,9 @@
             ->user()
             ->permits('manage_permissions');
 
-        $availableRoles = collect(config('cms.roles'))
+        $availableRoles = collect(
+            app(\App\Support\RoleCatalog::class)->options()
+        )
             ->filter(function ($label, $role) use ($canManagePermissions) {
                 return $canManagePermissions
                     || in_array(

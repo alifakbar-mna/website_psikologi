@@ -2,7 +2,11 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1"
+    >
 
     @php
         $brandName = 'Case Management System';
@@ -14,7 +18,8 @@
 
         $user = auth()->user();
 
-        $showSidebar = $user && !request()->routeIs('login');
+        $showSidebar = $user
+            && !request()->routeIs('login', 'setup.*');
 
         $pendingAccessCount = $showSidebar
             && $user->permits('approve_access')
@@ -32,33 +37,7 @@
                 )->count()
                 : 0;
 
-        $groups = [
-            'Referensi' => [
-                ['catalog', 'student.catalog', 'compass', 'Katalog Dokumen'],
-                ['bookmarks', 'student.bookmarks', 'bookmark', 'Simpanan Saya'],
-            ],
-
-            'Laporan' => [
-                ['upload', 'lecturer.upload', 'upload-cloud', 'Upload Laporan'],
-                ['upload', 'reports.mine', 'files', 'Laporan Saya'],
-                ['review_uploads', 'reports.reviews', 'clipboard-check', 'Review Upload'],
-                ['manage_documents', 'reports.manage', 'file-pen-line', 'Kelola Laporan'],
-                ['manage_categories', 'lecturer.categories', 'folder-tree', 'Kelola Kategori'],
-            ],
-
-            'Persetujuan & Akses' => [
-                ['request_access', 'student.requests', 'file-question', 'Permohonan Akses'],
-                ['approve_access', 'lecturer.requests', 'check-square', 'Persetujuan Akses'],
-                ['grant_access', 'access.grant.create', 'key-round', 'Berikan Akses'],
-            ],
-
-            'Administrasi' => [
-                ['dashboard', 'admin.dashboard', 'layout-dashboard', 'Dashboard'],
-                ['manage_users', 'admin.users', 'users', 'Kelola Pengguna'],
-                ['manage_permissions', 'permissions.index', 'shield-check', 'Hak Akses'],
-                ['activity_logs', 'admin.logs', 'history', 'Log Aktivitas'],
-            ],
-        ];
+        $groups = config('navigation', []);
     @endphp
 
     <title>{{ $pageTitle }}</title>
@@ -124,7 +103,10 @@
         <div class="p-5 border-b shrink-0">
             <div class="flex gap-3 items-center">
                 <div class="bg-sage-600 text-white p-2.5 rounded-xl">
-                    <i data-lucide="book-open-check" class="w-6 h-6"></i>
+                    <i
+                        data-lucide="book-open-check"
+                        class="w-6 h-6"
+                    ></i>
                 </div>
 
                 <div>
@@ -155,7 +137,9 @@
                 @php
                     $visible = array_filter(
                         $links,
-                        fn ($link) => $user->permits($link[0])
+                        fn ($link) => $user->permits(
+                            $link['permission']
+                        )
                     );
                 @endphp
 
@@ -166,8 +150,10 @@
                         </h2>
 
                         <div class="space-y-1">
-                            @foreach($visible as [$permission, $route, $icon, $text])
+                            @foreach($visible as $item)
                                 @php
+                                    $route = $item['route'];
+
                                     $badgeCount = match ($route) {
                                         'lecturer.requests' => $pendingAccessCount,
                                         'reports.reviews' => $pendingReviewCount,
@@ -181,18 +167,26 @@
 
                                 <a
                                     href="{{ route($route) }}"
+                                    data-menu-code="{{ $item['code'] }}"
                                     @if(request()->routeIs($route))
                                         aria-current="page"
                                     @endif
                                     class="flex gap-2.5 items-center px-3 py-2.5 rounded-xl text-[11px] font-semibold transition {{ request()->routeIs($route) ? 'bg-sage-50 text-sage-700' : 'text-slate-600 hover:bg-slate-50' }}"
                                 >
+                                    <span
+                                        aria-hidden="true"
+                                        class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-slate-100 text-[9px] font-bold text-slate-500"
+                                    >
+                                        {{ $item['code'] }}
+                                    </span>
+
                                     <i
-                                        data-lucide="{{ $icon }}"
+                                        data-lucide="{{ $item['icon'] }}"
                                         class="w-4 h-4 shrink-0"
                                     ></i>
 
                                     <span class="flex-1 min-w-0">
-                                        {{ $text }}
+                                        {{ $item['label'] }}
                                     </span>
 
                                     @if($badgeCount > 0)
@@ -211,15 +205,6 @@
                     </section>
                 @endif
             @endforeach
-
-            @if($user->isSetupAdmin() && \Illuminate\Support\Facades\Route::has('setup.index'))
-                <a
-                    href="{{ route('setup.index') }}"
-                    class="block px-3 py-2.5 bg-amber-50 text-amber-800 rounded-xl text-[11px] font-semibold"
-                >
-                    Persiapan & Cleaning
-                </a>
-            @endif
         </nav>
 
         <div class="p-4 border-t shrink-0 flex justify-between gap-3 items-center bg-slate-50">
@@ -244,7 +229,10 @@
                     title="Keluar"
                     class="p-2 text-slate-400 hover:text-rose-600"
                 >
-                    <i data-lucide="log-out" class="w-4 h-4"></i>
+                    <i
+                        data-lucide="log-out"
+                        class="w-4 h-4"
+                    ></i>
                 </button>
             </form>
         </div>
