@@ -21,6 +21,10 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Gunakan HTTPS jika alamat aplikasi dikonfigurasi dengan HTTPS.
+        if (str_starts_with((string) config('app.url'), 'https://')) {
+            \Illuminate\Support\Facades\URL::forceScheme('https');
+        }
         foreach ([
             Document::class,
             DocumentRequest::class,
